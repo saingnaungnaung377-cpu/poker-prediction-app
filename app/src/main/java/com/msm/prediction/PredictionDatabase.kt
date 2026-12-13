@@ -16,17 +16,32 @@ data class Prediction(
     val createdAt: Long
 )
 
+data class CardObservation(
+    val id: Long,
+    val observationKey: String,
+    val rawText: String,
+    val ranks: String,
+    val percentages: String,
+    val capturedAt: Long
+)
+
 class PredictionDatabase(context: Context) :
-    SQLiteOpenHelper(context, "msm_prediction.db", null, 1) {
+    SQLiteOpenHelper(context, "msm_prediction.db", null, 2) {
 
     companion object {
-        private const val TABLE = "predictions"
+        private const val PREDICTION_TABLE = "predictions"
+        private const val OBSERVATION_TABLE = "card_observations"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
+        createPredictionTable(db)
+        createObservationTable(db)
+    }
+
+    private fun createPredictionTable(db: SQLiteDatabase) {
         db.execSQL(
             """
-            CREATE TABLE $TABLE (
+            CREATE TABLE IF NOT EXISTS $PREDICTION_TABLE (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 round_id TEXT NOT NULL UNIQUE,
                 predicted_rank TEXT NOT NULL,
@@ -39,12 +54,29 @@ class PredictionDatabase(context: Context) :
         )
     }
 
+    private fun createObservationTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $OBSERVATION_TABLE (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observation_key TEXT NOT NULL UNIQUE,
+                raw_text TEXT NOT NULL,
+                ranks TEXT NOT NULL,
+                percentages TEXT NOT NULL,
+                captured_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
         newVersion: Int
     ) {
-        // Preserve existing records.
+        if (oldVersion < 2) {
+            createObservationTable(db)
+        }
     }
 
     fun savePrediction(
@@ -60,7 +92,11 @@ class PredictionDatabase(context: Context) :
         }
 
         return try {
-            writableDatabase.insertOrThrow(TABLE, null, values)
+            writableDatabase.insertOrThrow(
+                PREDICTION_TABLE,
+                null,
+                values
+            )
         } catch (e: android.database.sqlite.SQLiteConstraintException) {
             -2L
         } catch (e: Exception) {
@@ -80,7 +116,7 @@ class PredictionDatabase(context: Context) :
 
         return try {
             writableDatabase.update(
-                TABLE,
+                PREDICTION_TABLE,
                 values,
                 "round_id = ?",
                 arrayOf(roundId)
@@ -94,7 +130,7 @@ class PredictionDatabase(context: Context) :
         val records = mutableListOf<Prediction>()
 
         val cursor = readableDatabase.query(
-            TABLE,
+            PREDICTION_TABLE,
             null,
             null,
             null,
@@ -114,6 +150,64 @@ class PredictionDatabase(context: Context) :
                         actualRank = it.getString(it.getColumnIndexOrThrow("actual_rank")),
                         actualSuit = it.getString(it.getColumnIndexOrThrow("actual_suit")),
                         createdAt = it.getLong(it.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+
+        return records
+    }
+
+    fun saveObservation(
+        observationKey: String,
+        rawText: String,
+        ranks: List<String>,
+        percentages: List<String>
+    ): Long {
+        val values = ContentValues().apply {
+            put("observation_key", observationKey)
+            put("raw_text", rawText)
+            put("ranks", ranks.joinToString(","))
+            put("percentages", percentages.joinToString(","))
+            put("captured_at", System.currentTimeMillis())
+        }
+
+        return try {
+            writableDatabase.insertOrThrow(
+                OBSERVATION_TABLE,
+                null,
+                values
+            )
+        } catch (e: android.database.sqlite.SQLiteConstraintException) {
+            -2L
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    fun getAllObservations(): List<CardObservation> {
+        val records = mutableListOf<CardObservation>()
+
+        val cursor = readableDatabase.query(
+            OBSERVATION_TABLE,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "id DESC"
+        )
+
+        cursor.use {
+            while (it.moveToNext()) {
+                records.add(
+                    CardObservation(
+                        id = it.getLong(it.getColumnIndexOrThrow("id")),
+                        observationKey = it.getString(it.getColumnIndexOrThrow("observation_key")),
+                        rawText = it.getString(it.getColumnIndexOrThrow("raw_text")),
+                        ranks = it.getString(it.getColumnIndexOrThrow("ranks")),
+                        percentages = it.getString(it.getColumnIndexOrThrow("percentages")),
+                        capturedAt = it.getLong(it.getColumnIndexOrThrow("captured_at"))
                     )
                 )
             }
