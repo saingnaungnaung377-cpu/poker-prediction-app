@@ -72,7 +72,7 @@ object FloatingDashboard {
         }
 
         statusText = TextView(appContext).apply {
-            text = "Card History Reader Ready"
+            text = "Card Parser Ready"
             textSize = 12f
             setTextColor(Color.GREEN)
             setPadding(0, 10, 0, 10)
@@ -82,7 +82,7 @@ object FloatingDashboard {
             text = "Card history will appear here"
             textSize = 13f
             setTextColor(Color.WHITE)
-            maxLines = 12
+            maxLines = 15
         }
 
         val readButton = Button(appContext).apply {
@@ -216,14 +216,34 @@ object FloatingDashboard {
             historyBitmap,
             onSuccess = { text ->
 
+                val parsed = CardHistoryParser.parse(text)
+
                 Handler(Looper.getMainLooper()).post {
-                    statusText?.text = "Card History OCR completed"
+
+                    statusText?.text = "Card Parser completed"
                     statusText?.setTextColor(Color.GREEN)
 
-                    resultText?.text = if (text.isBlank()) {
-                        "No card text detected"
-                    } else {
-                        text
+                    resultText?.text = buildString {
+                        append("Detected Ranks:\n")
+                        append(
+                            if (parsed.ranks.isEmpty()) {
+                                "None"
+                            } else {
+                                parsed.ranks.joinToString(" ")
+                            }
+                        )
+
+                        append("\n\nPercentages:\n")
+                        append(
+                            if (parsed.percentages.isEmpty()) {
+                                "None"
+                            } else {
+                                parsed.percentages.joinToString(" ")
+                            }
+                        )
+
+                        append("\n\nRaw OCR:\n")
+                        append(text)
                     }
                 }
 
