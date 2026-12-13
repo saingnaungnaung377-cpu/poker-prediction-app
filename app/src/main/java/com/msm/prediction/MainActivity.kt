@@ -21,6 +21,8 @@ class MainActivity : Activity() {
     private lateinit var layout: LinearLayout
     private lateinit var status: TextView
 
+    private var waitingForOverlayPermission = false
+
     companion object {
         private const val CSV_REQUEST_CODE = 1001
     }
@@ -62,23 +64,18 @@ class MainActivity : Activity() {
                     when {
                         result == -2L ->
                             showStatus("This Round ID already exists!", Color.YELLOW)
+
                         result != -1L -> {
                             showStatus("Prediction saved!", Color.GREEN)
                             roundInput.text.clear()
                             rankInput.text.clear()
                             suitInput.text.clear()
                         }
+
                         else -> showStatus("Save failed!", Color.RED)
                     }
                 }
             }
-        }
-
-        val divider = TextView(this).apply {
-            text = "------------------------------"
-            textSize = 18f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
         }
 
         val actualHeading = TextView(this).apply {
@@ -142,6 +139,19 @@ class MainActivity : Activity() {
             }
         }
 
+        val floatingButton = Button(this).apply {
+            text = "SHOW FLOATING DASHBOARD"
+            setOnClickListener {
+                if (FloatingDashboard.hasPermission(this@MainActivity)) {
+                    FloatingDashboard.show(this@MainActivity)
+                    showStatus("Floating Dashboard opened", Color.GREEN)
+                } else {
+                    waitingForOverlayPermission = true
+                    FloatingDashboard.requestPermission(this@MainActivity)
+                }
+            }
+        }
+
         status = TextView(this).apply {
             text = "Database: Ready"
             textSize = 16f
@@ -154,21 +164,38 @@ class MainActivity : Activity() {
         layout.addView(rankInput)
         layout.addView(suitInput)
         layout.addView(saveButton)
-        layout.addView(divider)
+
         layout.addView(actualHeading)
         layout.addView(actualRoundInput)
         layout.addView(actualRankInput)
         layout.addView(actualSuitInput)
         layout.addView(actualButton)
+
         layout.addView(historyButton)
         layout.addView(exportButton)
         layout.addView(captureButton)
         layout.addView(ocrButton)
+        layout.addView(floatingButton)
         layout.addView(status)
 
         setContentView(ScrollView(this).apply {
             addView(layout)
         })
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (waitingForOverlayPermission) {
+            waitingForOverlayPermission = false
+
+            if (FloatingDashboard.hasPermission(this)) {
+                FloatingDashboard.show(this)
+                showStatus("Floating Dashboard opened", Color.GREEN)
+            } else {
+                showStatus("Overlay permission not granted", Color.YELLOW)
+            }
+        }
     }
 
     private fun createInput(hintText: String): EditText {
@@ -200,6 +227,7 @@ class MainActivity : Activity() {
             type = "text/csv"
             putExtra(Intent.EXTRA_TITLE, "MSM_Prediction_Backup.csv")
         }
+
         startActivityForResult(intent, CSV_REQUEST_CODE)
     }
 
@@ -363,6 +391,7 @@ class MainActivity : Activity() {
                 val suitMatch = item.predictedSuit.equals(
                     item.actualSuit, ignoreCase = true
                 )
+
                 """
                 Actual: ${item.actualRank} / ${item.actualSuit}
                 Rank: ${if (rankMatch) "CORRECT" else "WRONG"}
