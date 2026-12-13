@@ -34,7 +34,9 @@ object FloatingDashboard {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    @Volatile
     private var isReading = false
+
     private var isCollapsed = false
     private var lastObservationKey = ""
 
@@ -54,7 +56,7 @@ object FloatingDashboard {
 
     fun hasPermission(context: Context): Boolean {
         return Build.VERSION.SDK_INT < 23 ||
-                Settings.canDrawOverlays(context)
+            Settings.canDrawOverlays(context)
     }
 
     fun requestPermission(activity: Activity) {
@@ -67,7 +69,6 @@ object FloatingDashboard {
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${activity.packageName}")
         )
-
         activity.startActivity(intent)
     }
 
@@ -103,19 +104,15 @@ object FloatingDashboard {
         collapseButton = Button(appContext).apply {
             text = "−"
             textSize = 14f
-            setPadding(0, 0, 0, 0)
             minWidth = dp(appContext, 38)
-
-            setOnClickListener {
-                toggleCollapsed()
-            }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { toggleCollapsed() }
         }
 
         header.addView(
             title,
             LinearLayout.LayoutParams(0, -2, 1f)
         )
-
         header.addView(collapseButton)
 
         contentLayout = LinearLayout(appContext).apply {
@@ -133,14 +130,13 @@ object FloatingDashboard {
             text = "Waiting for card history..."
             textSize = 11f
             setTextColor(Color.WHITE)
-            maxLines = 12
+            maxLines = 16
             setPadding(4, 4, 4, 4)
         }
 
         val readButton = Button(appContext).apply {
             text = "READ NOW"
             textSize = 11f
-
             setOnClickListener {
                 readCardHistory(appContext, false)
             }
@@ -149,10 +145,7 @@ object FloatingDashboard {
         val closeButton = Button(appContext).apply {
             text = "CLOSE"
             textSize = 11f
-
-            setOnClickListener {
-                hide()
-            }
+            setOnClickListener { hide() }
         }
 
         contentLayout?.addView(statusText)
@@ -173,7 +166,7 @@ object FloatingDashboard {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -182,7 +175,6 @@ object FloatingDashboard {
         }
 
         header.setOnTouchListener(object : View.OnTouchListener {
-
             private var initialX = 0
             private var initialY = 0
             private var initialTouchX = 0f
@@ -192,9 +184,7 @@ object FloatingDashboard {
                 view: View,
                 event: MotionEvent
             ): Boolean {
-
                 when (event.action) {
-
                     MotionEvent.ACTION_DOWN -> {
                         initialX = params.x
                         initialY = params.y
@@ -205,22 +195,19 @@ object FloatingDashboard {
 
                     MotionEvent.ACTION_MOVE -> {
                         params.x = initialX +
-                                (initialTouchX - event.rawX).toInt()
-
+                            (initialTouchX - event.rawX).toInt()
                         params.y = initialY +
-                                (event.rawY - initialTouchY).toInt()
+                            (event.rawY - initialTouchY).toInt()
 
                         try {
                             windowManager?.updateViewLayout(panel, params)
                         } catch (_: Exception) {
                         }
-
                         return true
                     }
 
                     MotionEvent.ACTION_UP -> return true
                 }
-
                 return false
             }
         })
@@ -228,21 +215,17 @@ object FloatingDashboard {
         try {
             windowManager?.addView(panel, params)
             floatingView = panel
-
             handler.removeCallbacks(autoReadTask)
             handler.postDelayed(autoReadTask, 1000L)
-
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             floatingView = null
         }
     }
 
     private fun toggleCollapsed() {
         isCollapsed = !isCollapsed
-
         contentLayout?.visibility =
             if (isCollapsed) View.GONE else View.VISIBLE
-
         collapseButton?.text =
             if (isCollapsed) "+" else "−"
     }
@@ -267,19 +250,17 @@ object FloatingDashboard {
             original.copy(Bitmap.Config.ARGB_8888, false)
         } catch (_: Exception) {
             null
-        }
-
-        if (screenCopy == null) return
+        } ?: return
 
         val left = (screenCopy.width * 0.17f).toInt()
         val top = (screenCopy.height * 0.10f).toInt()
         val cropWidth = (screenCopy.width * 0.66f).toInt()
         val cropHeight = (screenCopy.height * 0.12f).toInt()
 
-        if (left + cropWidth > screenCopy.width ||
+        if (
+            left + cropWidth > screenCopy.width ||
             top + cropHeight > screenCopy.height ||
-            cropWidth <= 0 ||
-            cropHeight <= 0
+            cropWidth <= 0 || cropHeight <= 0
         ) {
             screenCopy.recycle()
             return
@@ -287,13 +268,8 @@ object FloatingDashboard {
 
         val enhanced = try {
             val cropped = Bitmap.createBitmap(
-                screenCopy,
-                left,
-                top,
-                cropWidth,
-                cropHeight
+                screenCopy, left, top, cropWidth, cropHeight
             )
-
             screenCopy.recycle()
 
             val scaled = Bitmap.createScaledBitmap(
@@ -302,14 +278,10 @@ object FloatingDashboard {
                 cropped.height * 3,
                 true
             )
-
             cropped.recycle()
             scaled
-
         } catch (_: Exception) {
-            if (!screenCopy.isRecycled) {
-                screenCopy.recycle()
-            }
+            if (!screenCopy.isRecycled) screenCopy.recycle()
             return
         }
 
@@ -322,186 +294,118 @@ object FloatingDashboard {
 
         TextRecognitionHelper.recognizeText(
             enhanced,
-
             onSuccess = { text ->
-
                 try {
                     val parsed = CardHistoryParser.parse(text)
 
-                    val normalized = text
-                        .trim()
+                    val normalized = text.trim()
                         .replace(Regex("\\s+"), " ")
                         .uppercase(Locale.ROOT)
 
                     val key = sha256(normalized)
 
-                    var saved = false
-                    var duplicate = false
-                    var saveError = false
+                    val database = PredictionDatabase(context)
 
-                    if (normalized.isNotBlank() &&
-                        normalized != lastObservationKey
-                    ) {
-                        try {
-                            val database = PredictionDatabase(context)
+                    val saveResult: Long
+                    val update: HistoryUpdateResult
 
-                            val saveResult = try {
-                                database.saveObservation(
-                                    observationKey = key,
-                                    rawText = text,
-                                    ranks = parsed.ranks,
-                                    percentages = parsed.percentages
-                                )
-                            } finally {
-                                database.close()
-                            }
-
-                            when {
-                                saveResult > 0 -> {
-                                    saved = true
-                                    lastObservationKey = normalized
-                                }
-
-                                saveResult == -2L -> {
-                                    duplicate = true
-                                    lastObservationKey = normalized
-                                }
-
-                                else -> {
-                                    saveError = true
-                                }
-                            }
-
-                        } catch (_: Exception) {
-                            saveError = true
-                        }
-
-                    } else if (normalized.isNotBlank()) {
-                        duplicate = true
-                    }
-
-                    val prediction = try {
-                        val database = PredictionDatabase(context)
-
-                        try {
-                            PredictionEngine.predict(
-                                database.getAllPredictions()
+                    try {
+                        saveResult = if (normalized.isNotBlank()) {
+                            database.saveObservation(
+                                key,
+                                text,
+                                parsed.ranks,
+                                parsed.percentages
                             )
-                        } finally {
-                            database.close()
+                        } else {
+                            -1L
                         }
 
-                    } catch (_: Exception) {
-                        null
+                        update = database.processHistorySnapshot(
+                            parsed.ranks
+                        )
+                    } finally {
+                        database.close()
                     }
 
                     Handler(Looper.getMainLooper()).post {
-
                         statusText?.apply {
                             this.text = when {
-                                saveError ->
-                                    "OCR OK - Save failed"
-
-                                saved ->
-                                    "OCR OK - New history saved"
-
-                                duplicate ->
-                                    "OCR OK - No new history"
-
+                                saveResult == -1L ->
+                                    "OCR completed - no readable text"
+                                saveResult == -2L ->
+                                    "OCR OK - Snapshot unchanged"
                                 else ->
-                                    "OCR completed"
+                                    "OCR OK - History checked"
                             }
-
                             setTextColor(
-                                if (saveError) Color.RED else Color.GREEN
+                                if (saveResult == -1L) {
+                                    Color.YELLOW
+                                } else {
+                                    Color.GREEN
+                                }
                             )
                         }
 
                         resultText?.text = buildString {
+                            append("NEXT RANK PREDICTION\n")
 
-                            append("PREDICTION\n")
-
-                            if (prediction == null) {
-                                append("Database analysis failed\n")
-
-                            } else if (!prediction.ready) {
-                                append(prediction.message)
-                                append("\n")
-
+                            if (update.predictedRank.isBlank()) {
+                                append("Collecting more history\n")
                             } else {
-                                append("Rank: ${prediction.predictedRank}\n")
-                                append("Suit: ${prediction.predictedSuit}\n")
+                                append("Predicted: ${update.predictedRank}\n")
+                                append("Based on: ${update.sampleCount} samples\n")
+                            }
+
+                            append("\nHISTORY\n")
+                            append("Total cards: ${update.totalCards}\n")
+                            append("New cards: ${update.newCardsAdded}\n")
+                            append(update.message)
+
+                            append("\n\nACCURACY\n")
+                            append(
+                                "${update.correctPredictions} / " +
+                                    "${update.evaluatedPredictions}"
+                            )
+
+                            if (update.evaluatedPredictions > 0) {
+                                val accuracy =
+                                    update.correctPredictions.toDouble() /
+                                    update.evaluatedPredictions * 100.0
 
                                 append(
-                                    "Rank frequency: ${
-                                        "%.1f".format(
-                                            Locale.US,
-                                            prediction.rankFrequency
-                                        )
-                                    }%\n"
-                                )
-
-                                append(
-                                    "Suit frequency: ${
-                                        "%.1f".format(
-                                            Locale.US,
-                                            prediction.suitFrequency
-                                        )
-                                    }%\n"
-                                )
-
-                                append(
-                                    "Verified: ${prediction.sampleCount}\n"
+                                    " (${String.format(Locale.US, "%.1f", accuracy)}%)"
                                 )
                             }
 
-                            append("\nOCR RANKS\n")
-
+                            append("\n\nOCR RANKS\n")
                             append(
                                 parsed.ranks.joinToString(" ")
                                     .ifBlank { "None" }
                             )
 
                             append("\n\nPERCENTAGES\n")
-
                             append(
                                 parsed.percentages.joinToString(" ")
                                     .ifBlank { "None" }
                             )
 
-                            append("\n\nOBSERVATION\n")
-
                             append(
-                                when {
-                                    saveError -> "Could not save"
-                                    saved -> "New OCR snapshot saved"
-                                    duplicate -> "Same snapshot"
-                                    else -> "No readable history"
-                                }
-                            )
-
-                            append(
-                                "\n\nHistorical frequency is not a guarantee."
+                                "\n\nPrediction is statistical, not guaranteed."
                             )
                         }
                     }
-
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     Handler(Looper.getMainLooper()).post {
                         statusText?.text = "Processing failed"
                         statusText?.setTextColor(Color.RED)
                     }
-
                 } finally {
-                    if (!enhanced.isRecycled) {
-                        enhanced.recycle()
-                    }
+                    if (!enhanced.isRecycled) enhanced.recycle()
                     isReading = false
                 }
             },
-
             onFailure = { error ->
-
                 Handler(Looper.getMainLooper()).post {
                     if (!automatic) {
                         statusText?.text =
@@ -510,18 +414,14 @@ object FloatingDashboard {
                     }
                 }
 
-                if (!enhanced.isRecycled) {
-                    enhanced.recycle()
-                }
-
+                if (!enhanced.isRecycled) enhanced.recycle()
                 isReading = false
             }
         )
     }
 
     private fun sha256(value: String): String {
-        val bytes = MessageDigest
-            .getInstance("SHA-256")
+        val bytes = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8))
 
         return bytes.joinToString("") {
@@ -550,10 +450,7 @@ object FloatingDashboard {
         lastObservationKey = ""
     }
 
-    private fun dp(
-        context: Context,
-        value: Int
-    ): Int {
+    private fun dp(context: Context, value: Int): Int {
         return (
             value * context.resources.displayMetrics.density
         ).toInt()
