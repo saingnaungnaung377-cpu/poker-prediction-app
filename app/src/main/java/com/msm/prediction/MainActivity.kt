@@ -52,13 +52,21 @@ class MainActivity : Activity() {
                 } else {
                     val result = database.savePrediction(round, rank, suit)
 
-                    if (result != -1L) {
-                        showStatus("Prediction saved!", Color.GREEN)
-                        roundInput.text.clear()
-                        rankInput.text.clear()
-                        suitInput.text.clear()
-                    } else {
-                        showStatus("Save failed!", Color.RED)
+                    when {
+                        result == -2L -> {
+                            showStatus("This Round ID already exists!", Color.YELLOW)
+                        }
+
+                        result != -1L -> {
+                            showStatus("Prediction saved!", Color.GREEN)
+                            roundInput.text.clear()
+                            rankInput.text.clear()
+                            suitInput.text.clear()
+                        }
+
+                        else -> {
+                            showStatus("Save failed!", Color.RED)
+                        }
                     }
                 }
             }
@@ -234,14 +242,11 @@ class MainActivity : Activity() {
         }
 
         for (item in history) {
-
-            val resultText = if (item.actualRank.isEmpty() ||
-                item.actualSuit.isEmpty()) {
-
+            val resultText = if (
+                item.actualRank.isEmpty() || item.actualSuit.isEmpty()
+            ) {
                 "Actual: Pending\nStatus: Waiting for result"
-
             } else {
-
                 val rankMatch = item.predictedRank.equals(
                     item.actualRank, ignoreCase = true
                 )
