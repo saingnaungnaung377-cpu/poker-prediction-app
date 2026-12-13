@@ -8,20 +8,22 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
 
     private lateinit var database: PredictionDatabase
+    private lateinit var layout: LinearLayout
+    private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         database = PredictionDatabase(this)
 
-        val layout = LinearLayout(this).apply {
+        layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
             setPadding(24, 24, 24, 24)
             setBackgroundColor(Color.rgb(18, 24, 38))
         }
@@ -33,33 +35,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        val roundInput = EditText(this).apply {
-            hint = "Round ID"
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-        }
-
-        val rankInput = EditText(this).apply {
-            hint = "Predicted Rank (A, K, Q...)"
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-        }
-
-        val suitInput = EditText(this).apply {
-            hint = "Predicted Suit (Heart, Spade...)"
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-        }
-
-        val status = TextView(this).apply {
-            text = "Database: Ready"
-            textSize = 16f
-            setTextColor(Color.GREEN)
-            gravity = Gravity.CENTER
-        }
+        val roundInput = createInput("Round ID")
+        val rankInput = createInput("Predicted Rank")
+        val suitInput = createInput("Predicted Suit")
 
         val saveButton = Button(this).apply {
             text = "SAVE PREDICTION"
@@ -73,9 +51,7 @@ class MainActivity : Activity() {
                     status.setTextColor(Color.YELLOW)
                 } else {
                     val result = database.savePrediction(
-                        round,
-                        rank,
-                        suit
+                        round, rank, suit
                     )
 
                     if (result != -1L) {
@@ -92,14 +68,95 @@ class MainActivity : Activity() {
             }
         }
 
+        val historyButton = Button(this).apply {
+            text = "VIEW HISTORY"
+            setOnClickListener {
+                showHistory()
+            }
+        }
+
+        status = TextView(this).apply {
+            text = "Database: Ready"
+            textSize = 16f
+            setTextColor(Color.GREEN)
+            gravity = Gravity.CENTER
+        }
+
         layout.addView(title)
         layout.addView(roundInput)
         layout.addView(rankInput)
         layout.addView(suitInput)
         layout.addView(saveButton)
+        layout.addView(historyButton)
         layout.addView(status)
 
         setContentView(layout)
+    }
+
+    private fun createInput(hintText: String): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+        }
+    }
+
+    private fun showHistory() {
+        val history = database.getAllPredictions()
+
+        val historyLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 16, 16, 16)
+            setBackgroundColor(Color.rgb(18, 24, 38))
+        }
+
+        val heading = TextView(this).apply {
+            text = "PREDICTION HISTORY (${history.size})"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+        }
+
+        historyLayout.addView(heading)
+
+        if (history.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "No records found"
+                setTextColor(Color.YELLOW)
+                textSize = 16f
+            }
+            historyLayout.addView(empty)
+        }
+
+        for (item in history) {
+            val record = TextView(this).apply {
+                text = """
+                    Round: ${item.roundId}
+                    Predicted: ${item.predictedRank} / ${item.predictedSuit}
+                    Actual: ${if (item.actualRank.isEmpty()) "Pending" else item.actualRank + " / " + item.actualSuit}
+                    -------------------------
+                """.trimIndent()
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                setPadding(0, 12, 0, 12)
+            }
+            historyLayout.addView(record)
+        }
+
+        val backButton = Button(this).apply {
+            text = "BACK"
+            setOnClickListener {
+                recreate()
+            }
+        }
+
+        historyLayout.addView(backButton)
+
+        val scrollView = ScrollView(this).apply {
+            addView(historyLayout)
+        }
+
+        setContentView(scrollView)
     }
 
     override fun onDestroy() {
