@@ -36,13 +36,15 @@ data class HistoryUpdateResult(
 )
 
 class PredictionDatabase(context: Context) :
-    SQLiteOpenHelper(context, "msm_prediction.db", null, 3) {
+    SQLiteOpenHelper(context, "msm_prediction.db", null, 4) {
 
     companion object {
         private const val PREDICTION_TABLE = "predictions"
         private const val OBSERVATION_TABLE = "card_observations"
         private const val HISTORY_TABLE = "card_history"
         private const val RANK_PREDICTION_TABLE = "rank_predictions"
+
+        private val VALID_RANKS = setOf("J", "Q", "K")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -106,8 +108,69 @@ class PredictionDatabase(context: Context) :
         if (oldVersion < 2) {
             createObservationTable(db)
         }
+
         if (oldVersion < 3) {
             createHistoryTables(db)
+        }
+
+        if (oldVersion < 4) {
+            cleanInvalidRanks(db)
+        }
+    }
+
+    private fun cleanInvalidRanks(db: SQLiteDatabase) {
+        db.delete(
+            HISTORY_TABLE,
+            "rank NOT IN (?, ?, ?)",
+            arrayOf("J", "Q", "K")
+        )
+
+        db.delete(
+            RANK_PREDICTION_TABLE,
+            "predicted_rank NOT IN (?, ?, ?)",
+            arrayOf("J", "Q", "K")
+        )
+
+        db.execSQL(
+            """
+            UPDATE $RANK_PREDICTION_TABLE
+            SET actual_rank = ''
+            WHERE actual_rank NOT IN ('J', 'Q', 'K')
+            """.trimIndent()
+        )
+
+        val cursor = db.query(
+            OBSERVATION_TABLE,
+            arrayOf("id", "ranks"),
+            null,
+            null,
+            null,
+            null,
+            null
+        )
+
+        cursor.use {
+            while (it.moveToNext()) {
+                val id = it.getLong(0)
+                val oldRanks = it.getString(1)
+
+                val cleanedRanks = oldRanks
+                    .split(",")
+                    .map { rank -> rank.trim().uppercase() }
+                    .filter { rank -> rank in VALID_RANKS }
+                    .joinToString(",")
+
+                val values = ContentValues().apply {
+                    put("ranks", cleanedRanks)
+                }
+
+                db.update(
+                    OBSERVATION_TABLE,
+                    values,
+                    "id = ?",
+                    arrayOf(id.toString())
+                )
+            }
         }
     }
 
@@ -116,9 +179,13 @@ class PredictionDatabase(context: Context) :
         predictedRank: String,
         predictedSuit: String
     ): Long {
+        val rank = predictedRank.trim().uppercase()
+
+        if (rank !in VALID_RANKS) return -1L
+
         val values = ContentValues().apply {
             put("round_id", roundId)
-            put("predicted_rank", predictedRank)
+            put("predicted_rank", rank)
             put("predicted_suit", predictedSuit)
             put("created_at", System.currentTimeMillis())
         }
@@ -139,8 +206,14 @@ class PredictionDatabase(context: Context) :
         actualRank: String,
         actualSuit: String
     ): Int {
+        val rank = actualRank.trim().uppercase()
+
+        if (rank.isNotEmpty() && rank !in VALID_RANKS) {
+            return -1
+        }
+
         val values = ContentValues().apply {
-            put("actual_rank", actualRank)
+            put("actual_rank", rank)
             put("actual_suit", actualSuit)
         }
 
@@ -158,6 +231,7 @@ class PredictionDatabase(context: Context) :
 
     fun getAllPredictions(): List<Prediction> {
         val records = mutableListOf<Prediction>()
+
         val cursor = readableDatabase.query(
             PREDICTION_TABLE, null, null, null,
             null, null, "id DESC"
@@ -178,6 +252,7 @@ class PredictionDatabase(context: Context) :
                 )
             }
         }
+
         return records
     }
 
@@ -187,10 +262,14 @@ class PredictionDatabase(context: Context) :
         ranks: List<String>,
         percentages: List<String>
     ): Long {
+        val validRanks = ranks
+            .map { it.trim().uppercase() }
+            .filter { it in VALID_RANKS }
+
         val values = ContentValues().apply {
             put("observation_key", observationKey)
             put("raw_text", rawText)
-            put("ranks", ranks.joinToString(","))
+            put("ranks", validRanks.joinToString(","))
             put("percentages", percentages.joinToString(","))
             put("captured_at", System.currentTimeMillis())
         }
@@ -208,6 +287,7 @@ class PredictionDatabase(context: Context) :
 
     fun getAllObservations(): List<CardObservation> {
         val records = mutableListOf<CardObservation>()
+
         val cursor = readableDatabase.query(
             OBSERVATION_TABLE, null, null, null,
             null, null, "id DESC"
@@ -227,15 +307,20 @@ class PredictionDatabase(context: Context) :
                 )
             }
         }
+
         return records
     }
 
     fun getHistoryRanks(): List<String> {
         val ranks = mutableListOf<String>()
+
         val cursor = readableDatabase.query(
             HISTORY_TABLE,
             arrayOf("rank"),
-            null, null, null, null,
+            "rank IN (?, ?, ?)",
+            arrayOf("J", "Q", "K"),
+            null,
+            null,
             "position ASC"
         )
 
@@ -244,6 +329,7 @@ class PredictionDatabase(context: Context) :
                 ranks.add(it.getString(0))
             }
         }
+
         return ranks
     }
 
@@ -251,15 +337,9 @@ class PredictionDatabase(context: Context) :
         incomingRanks: List<String>
     ): HistoryUpdateResult {
 
-        val incoming = incomingRanks.map {
-            it.trim().uppercase()
-        }.filter {
-            it in listOf(
-                "A", "K", "Q", "J", "10",
-                "9", "8", "7", "6", "5",
-                "4", "3", "2"
-            )
-        }
+        val incoming = incomingRanks
+            .map { it.trim().uppercase() }
+            .filter { it in VALID_RANKS }
 
         val db = writableDatabase
         db.beginTransaction()
@@ -289,7 +369,7 @@ class PredictionDatabase(context: Context) :
 
                     var overlap = 0
 
-                    for (size in maxOverlap downTo 2) {
+                    for (size in maxOverlap downTo 1) {
                         if (
                             existing.takeLast(size) ==
                             incoming.take(size)
@@ -299,11 +379,14 @@ class PredictionDatabase(context: Context) :
                         }
                     }
 
-                    if (overlap >= 2) {
+                    if (overlap > 0) {
                         appended = incoming.drop(overlap)
-                        message = "History updated"
-                    } else if (incoming == existing) {
-                        message = "No new cards"
+
+                        message = if (appended.isEmpty()) {
+                            "No new cards"
+                        } else {
+                            "History updated"
+                        }
                     } else {
                         message = "History uncertain - not added"
                     }
@@ -329,14 +412,21 @@ class PredictionDatabase(context: Context) :
                         put("rank", rank)
                         put("captured_at", System.currentTimeMillis())
                     }
-                    db.insertOrThrow(HISTORY_TABLE, null, values)
+
+                    db.insertOrThrow(
+                        HISTORY_TABLE,
+                        null,
+                        values
+                    )
                 }
             }
 
             val history = getHistoryRanks()
             val prediction = PredictionEngine.predictHistory(history)
 
-            if (prediction.ready) {
+            if (prediction.ready &&
+                prediction.predictedRank in VALID_RANKS
+            ) {
                 val values = ContentValues().apply {
                     put("based_on_count", history.size)
                     put("predicted_rank", prediction.predictedRank)
@@ -377,7 +467,10 @@ class PredictionDatabase(context: Context) :
             return HistoryUpdateResult(
                 newCardsAdded = appended.size,
                 totalCards = history.size,
-                predictedRank = if (prediction.ready) prediction.predictedRank else "",
+                predictedRank = if (
+                    prediction.ready &&
+                    prediction.predictedRank in VALID_RANKS
+                ) prediction.predictedRank else "",
                 sampleCount = prediction.sampleCount,
                 correctPredictions = correct,
                 evaluatedPredictions = evaluated,
