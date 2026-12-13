@@ -21,6 +21,9 @@ class MainActivity : Activity() {
     private lateinit var layout: LinearLayout
     private lateinit var status: TextView
 
+    private var screenCaptureResultCode: Int = 0
+    private var screenCaptureData: Intent? = null
+
     companion object {
         private const val CSV_REQUEST_CODE = 1001
     }
@@ -135,6 +138,13 @@ class MainActivity : Activity() {
             }
         }
 
+        val captureButton = Button(this).apply {
+            text = "START SCREEN CAPTURE"
+            setOnClickListener {
+                ScreenCapturePermission.request(this@MainActivity)
+            }
+        }
+
         status = TextView(this).apply {
             text = "Database: Ready"
             textSize = 16f
@@ -155,6 +165,7 @@ class MainActivity : Activity() {
         layout.addView(actualButton)
         layout.addView(historyButton)
         layout.addView(exportButton)
+        layout.addView(captureButton)
         layout.addView(status)
 
         val scrollView = ScrollView(this).apply {
@@ -205,6 +216,34 @@ class MainActivity : Activity() {
         data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (ScreenCapturePermission.isPermissionResult(requestCode, resultCode)) {
+
+            if (data != null) {
+                screenCaptureResultCode = resultCode
+                screenCaptureData = data
+
+                showStatus(
+                    "Screen capture permission granted!",
+                    Color.GREEN
+                )
+            } else {
+                showStatus(
+                    "Screen capture permission data missing",
+                    Color.RED
+                )
+            }
+
+            return
+        }
+
+        if (requestCode == ScreenCapturePermission.REQUEST_CODE) {
+            showStatus(
+                "Screen capture permission denied",
+                Color.YELLOW
+            )
+            return
+        }
 
         if (requestCode == CSV_REQUEST_CODE && resultCode == RESULT_OK) {
             val uri = data?.data
