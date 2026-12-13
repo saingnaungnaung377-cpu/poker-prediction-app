@@ -2,15 +2,16 @@
 package com.msm.prediction
 
 import android.app.Activity
-import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
+import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,12 +22,12 @@ class MainActivity : Activity() {
     private lateinit var layout: LinearLayout
     private lateinit var status: TextView
 
-    private var screenCaptureResultCode: Int = 0
-    private var screenCaptureData: Intent? = null
-
     companion object {
         private const val CSV_REQUEST_CODE = 1001
     }
+
+    private var screenCaptureResultCode: Int = 0
+    private var screenCaptureData: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +53,6 @@ class MainActivity : Activity() {
 
         val saveButton = Button(this).apply {
             text = "SAVE PREDICTION"
-
             setOnClickListener {
                 val round = roundInput.text.toString().trim()
                 val rank = rankInput.text.toString().trim()
@@ -64,18 +64,15 @@ class MainActivity : Activity() {
                     val result = database.savePrediction(round, rank, suit)
 
                     when {
-                        result == -2L -> {
+                        result == -2L ->
                             showStatus("This Round ID already exists!", Color.YELLOW)
-                        }
                         result != -1L -> {
                             showStatus("Prediction saved!", Color.GREEN)
                             roundInput.text.clear()
                             rankInput.text.clear()
                             suitInput.text.clear()
                         }
-                        else -> {
-                            showStatus("Save failed!", Color.RED)
-                        }
+                        else -> showStatus("Save failed!", Color.RED)
                     }
                 }
             }
@@ -101,7 +98,6 @@ class MainActivity : Activity() {
 
         val actualButton = Button(this).apply {
             text = "SAVE ACTUAL RESULT"
-
             setOnClickListener {
                 val round = actualRoundInput.text.toString().trim()
                 val rank = actualRankInput.text.toString().trim()
@@ -111,7 +107,6 @@ class MainActivity : Activity() {
                     showStatus("Please fill in all actual fields", Color.YELLOW)
                 } else {
                     val result = database.saveActualResult(round, rank, suit)
-
                     if (result > 0) {
                         showStatus("Actual result saved!", Color.GREEN)
                         actualRoundInput.text.clear()
@@ -126,16 +121,12 @@ class MainActivity : Activity() {
 
         val historyButton = Button(this).apply {
             text = "VIEW HISTORY & ACCURACY"
-            setOnClickListener {
-                showHistory()
-            }
+            setOnClickListener { showHistory() }
         }
 
         val exportButton = Button(this).apply {
             text = "EXPORT CSV BACKUP"
-            setOnClickListener {
-                exportCsv()
-            }
+            setOnClickListener { exportCsv() }
         }
 
         val captureButton = Button(this).apply {
@@ -168,11 +159,9 @@ class MainActivity : Activity() {
         layout.addView(captureButton)
         layout.addView(status)
 
-        val scrollView = ScrollView(this).apply {
+        setContentView(ScrollView(this).apply {
             addView(layout)
-        }
-
-        setContentView(scrollView)
+        })
     }
 
     private fun createInput(hintText: String): EditText {
@@ -191,9 +180,7 @@ class MainActivity : Activity() {
 
     private fun formatAccuracy(correct: Int, total: Int): String {
         if (total == 0) return "0.0%"
-
-        val percentage = correct * 1000 / total / 10.0
-        return "$percentage%"
+        return "${correct * 1000 / total / 10.0}%"
     }
 
     private fun csvEscape(value: String): String {
@@ -206,7 +193,6 @@ class MainActivity : Activity() {
             type = "text/csv"
             putExtra(Intent.EXTRA_TITLE, "MSM_Prediction_Backup.csv")
         }
-
         startActivityForResult(intent, CSV_REQUEST_CODE)
     }
 
@@ -218,51 +204,53 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (ScreenCapturePermission.isPermissionResult(requestCode, resultCode)) {
-
             if (data != null) {
                 screenCaptureResultCode = resultCode
                 screenCaptureData = data
 
-                showStatus(
-                    "Screen capture permission granted!",
-                    Color.GREEN
-                )
-            } else {
-                showStatus(
-                    "Screen capture permission data missing",
-                    Color.RED
-                )
-            }
+                val serviceIntent = Intent(
+                    this,
+                    ScreenCaptureService::class.java
+                ).apply {
+                    action = ScreenCaptureService.ACTION_START
+                    putExtra(
+                        ScreenCaptureService.EXTRA_RESULT_CODE,
+                        resultCode
+                    )
+                    putExtra(
+                        ScreenCaptureService.EXTRA_RESULT_DATA,
+                        data
+                    )
+                }
 
+                try {
+                    startForegroundService(serviceIntent)
+                    showStatus("Screen capture service started!", Color.GREEN)
+                } catch (e: Exception) {
+                    showStatus("Capture start failed: ${e.message}", Color.RED)
+                }
+            } else {
+                showStatus("Screen capture permission data missing", Color.RED)
+            }
             return
         }
 
         if (requestCode == ScreenCapturePermission.REQUEST_CODE) {
-            showStatus(
-                "Screen capture permission denied",
-                Color.YELLOW
-            )
+            showStatus("Screen capture permission denied", Color.YELLOW)
             return
         }
 
         if (requestCode == CSV_REQUEST_CODE && resultCode == RESULT_OK) {
-            val uri = data?.data
-
-            if (uri == null) {
-                showStatus("Backup location not selected", Color.YELLOW)
-                return
-            }
+            val uri = data?.data ?: return
 
             try {
                 val history = database.getAllPredictions()
-
                 val dateFormat = SimpleDateFormat(
                     "yyyy-MM-dd HH:mm:ss",
                     Locale.US
                 )
 
                 val output = StringBuilder()
-
                 output.append(
                     "Round ID,Predicted Rank,Predicted Suit," +
                     "Actual Rank,Actual Suit,Created At\n"
@@ -277,10 +265,7 @@ class MainActivity : Activity() {
                         item.actualSuit,
                         dateFormat.format(Date(item.createdAt))
                     )
-
-                    output.append(
-                        row.joinToString(",") { csvEscape(it) }
-                    )
+                    output.append(row.joinToString(",") { csvEscape(it) })
                     output.append("\n")
                 }
 
@@ -295,7 +280,6 @@ class MainActivity : Activity() {
                     "CSV backup exported: ${history.size} records",
                     Color.GREEN
                 )
-
             } catch (e: Exception) {
                 showStatus("Backup failed: ${e.message}", Color.RED)
             }
@@ -304,20 +288,16 @@ class MainActivity : Activity() {
 
     private fun showHistory() {
         val history = database.getAllPredictions()
-
         val completed = history.filter {
-            it.actualRank.isNotEmpty() &&
-            it.actualSuit.isNotEmpty()
+            it.actualRank.isNotEmpty() && it.actualSuit.isNotEmpty()
         }
 
         val rankCorrect = completed.count {
             it.predictedRank.equals(it.actualRank, ignoreCase = true)
         }
-
         val suitCorrect = completed.count {
             it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
         }
-
         val exactCorrect = completed.count {
             it.predictedRank.equals(it.actualRank, ignoreCase = true) &&
             it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
@@ -329,15 +309,13 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(18, 24, 38))
         }
 
-        val heading = TextView(this).apply {
+        historyLayout.addView(TextView(this).apply {
             text = "ACCURACY DASHBOARD"
             textSize = 24f
             setTextColor(Color.WHITE)
-        }
+        })
 
-        historyLayout.addView(heading)
-
-        val stats = TextView(this).apply {
+        historyLayout.addView(TextView(this).apply {
             text = """
                 Total Rounds: ${history.size}
                 Completed Rounds: ${completed.size}
@@ -347,29 +325,22 @@ class MainActivity : Activity() {
                 Suit Accuracy: ${formatAccuracy(suitCorrect, completed.size)}
                 Exact Match: ${formatAccuracy(exactCorrect, completed.size)}
             """.trimIndent()
-
             textSize = 18f
             setTextColor(Color.GREEN)
             setPadding(0, 20, 0, 24)
-        }
+        })
 
-        historyLayout.addView(stats)
-
-        val historyHeading = TextView(this).apply {
+        historyLayout.addView(TextView(this).apply {
             text = "PREDICTION HISTORY"
             textSize = 22f
             setTextColor(Color.WHITE)
-        }
-
-        historyLayout.addView(historyHeading)
+        })
 
         if (history.isEmpty()) {
-            val empty = TextView(this).apply {
+            historyLayout.addView(TextView(this).apply {
                 text = "No records found"
                 setTextColor(Color.YELLOW)
-                textSize = 16f
-            }
-            historyLayout.addView(empty)
+            })
         }
 
         for (item in history) {
@@ -381,11 +352,9 @@ class MainActivity : Activity() {
                 val rankMatch = item.predictedRank.equals(
                     item.actualRank, ignoreCase = true
                 )
-
                 val suitMatch = item.predictedSuit.equals(
                     item.actualSuit, ignoreCase = true
                 )
-
                 """
                 Actual: ${item.actualRank} / ${item.actualSuit}
                 Rank: ${if (rankMatch) "CORRECT" else "WRONG"}
@@ -394,36 +363,27 @@ class MainActivity : Activity() {
                 """.trimIndent()
             }
 
-            val record = TextView(this).apply {
+            historyLayout.addView(TextView(this).apply {
                 text = """
                     Round: ${item.roundId}
                     Predicted: ${item.predictedRank} / ${item.predictedSuit}
                     $resultText
                     -------------------------
                 """.trimIndent()
-
                 textSize = 16f
                 setTextColor(Color.WHITE)
                 setPadding(0, 12, 0, 12)
-            }
-
-            historyLayout.addView(record)
+            })
         }
 
-        val backButton = Button(this).apply {
+        historyLayout.addView(Button(this).apply {
             text = "BACK"
-            setOnClickListener {
-                recreate()
-            }
-        }
+            setOnClickListener { recreate() }
+        })
 
-        historyLayout.addView(backButton)
-
-        val scrollView = ScrollView(this).apply {
+        setContentView(ScrollView(this).apply {
             addView(historyLayout)
-        }
-
-        setContentView(scrollView)
+        })
     }
 
     override fun onDestroy() {
