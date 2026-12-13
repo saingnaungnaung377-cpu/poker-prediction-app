@@ -4,6 +4,7 @@ package com.msm.prediction
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -71,30 +72,28 @@ object FloatingDashboard {
         }
 
         statusText = TextView(appContext).apply {
-            text = "Floating Dashboard Ready"
+            text = "Card History Reader Ready"
             textSize = 12f
             setTextColor(Color.GREEN)
             setPadding(0, 10, 0, 10)
         }
 
         resultText = TextView(appContext).apply {
-            text = "OCR result will appear here"
+            text = "Card history will appear here"
             textSize = 13f
             setTextColor(Color.WHITE)
-            maxLines = 8
+            maxLines = 12
         }
 
         val readButton = Button(appContext).apply {
-            text = "READ SCREEN"
-
+            text = "READ CARD HISTORY"
             setOnClickListener {
-                readCapturedScreen()
+                readCardHistory()
             }
         }
 
         val closeButton = Button(appContext).apply {
             text = "CLOSE DASHBOARD"
-
             setOnClickListener {
                 hide()
             }
@@ -170,7 +169,7 @@ object FloatingDashboard {
         }
     }
 
-    private fun readCapturedScreen() {
+    private fun readCardHistory() {
 
         val original = ScreenCaptureService.latestBitmap
 
@@ -180,30 +179,55 @@ object FloatingDashboard {
             return
         }
 
-        val bitmap = original.copy(
-            android.graphics.Bitmap.Config.ARGB_8888,
+        val screenCopy = original.copy(
+            Bitmap.Config.ARGB_8888,
             false
         )
 
-        statusText?.text = "Reading screen..."
+        val left = (screenCopy.width * 0.17f).toInt()
+        val top = (screenCopy.height * 0.11f).toInt()
+        val cropWidth = (screenCopy.width * 0.66f).toInt()
+        val cropHeight = (screenCopy.height * 0.10f).toInt()
+
+        if (left + cropWidth > screenCopy.width ||
+            top + cropHeight > screenCopy.height ||
+            cropWidth <= 0 || cropHeight <= 0
+        ) {
+            screenCopy.recycle()
+            statusText?.text = "Screen crop failed"
+            statusText?.setTextColor(Color.RED)
+            return
+        }
+
+        val historyBitmap = Bitmap.createBitmap(
+            screenCopy,
+            left,
+            top,
+            cropWidth,
+            cropHeight
+        )
+
+        screenCopy.recycle()
+
+        statusText?.text = "Reading card history..."
         statusText?.setTextColor(Color.YELLOW)
 
         TextRecognitionHelper.recognizeText(
-            bitmap,
+            historyBitmap,
             onSuccess = { text ->
 
                 Handler(Looper.getMainLooper()).post {
-                    statusText?.text = "OCR completed"
+                    statusText?.text = "Card History OCR completed"
                     statusText?.setTextColor(Color.GREEN)
 
                     resultText?.text = if (text.isBlank()) {
-                        "No text detected"
+                        "No card text detected"
                     } else {
                         text
                     }
                 }
 
-                bitmap.recycle()
+                historyBitmap.recycle()
             },
             onFailure = { error ->
 
@@ -213,7 +237,7 @@ object FloatingDashboard {
                     statusText?.setTextColor(Color.RED)
                 }
 
-                bitmap.recycle()
+                historyBitmap.recycle()
             }
         )
     }
