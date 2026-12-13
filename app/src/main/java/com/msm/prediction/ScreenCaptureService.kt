@@ -4,7 +4,9 @@ package com.msm.prediction
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -17,20 +19,24 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.content.Context
+import android.os.SystemClock
 
 class ScreenCaptureService : Service() {
 
     companion object {
         const val ACTION_START = "START_CAPTURE"
         const val ACTION_STOP = "STOP_CAPTURE"
+
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
 
         const val CHANNEL_ID = "screen_capture_channel"
         const val NOTIFICATION_ID = 1001
 
+        @Volatile
         var latestBitmap: Bitmap? = null
+
+        private const val FRAME_INTERVAL_MS = 500L
     }
 
     private var projection: MediaProjection? = null
@@ -39,43 +45,63 @@ class ScreenCaptureService : Service() {
     private var handlerThread: HandlerThread? = null
     private var captureHandler: Handler? = null
 
+    private var stopping = false
+    private var lastFrameTime = 0L
+
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,
         startId: Int
     ): Int {
 
-        if (intent?.action == ACTION_STOP) {
-            stopCapture()
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        when (intent?.action) {
 
-        if (intent?.action == ACTION_START) {
-            startForeground(
-                NOTIFICATION_ID,
-                createNotification()
-            )
-
-            val resultCode = intent.getIntExtra(
-                EXTRA_RESULT_CODE,
-                0
-            )
-
-            val resultData = if (Build.VERSION.SDK_INT >= 33) {
-                intent.getParcelableExtra(
-                    EXTRA_RESULT_DATA,
-                    Intent::class.java
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            ACTION_STOP -> {
+                stopCapture()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
             }
 
-            if (resultData != null) {
-                startCapture(resultCode, resultData)
-            } else {
-                stopSelf()
+            ACTION_START -> {
+                if (projection != null) {
+                    return START_NOT_STICKY
+                }
+
+                startForeground(
+                    NOTIFICATION_ID,
+                    createNotification()
+                )
+
+                val resultCode = intent.getIntExtra(
+                    EXTRA_RESULT_CODE,
+                    0
+                )
+
+                val resultData =
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(
+                            EXTRA_RESULT_DATA,
+                            Intent::class.java
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                    }
+
+                if (resultData != null) {
+                    try {
+                        startCapture(resultCode, resultData)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        stopCapture()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
 
@@ -86,14 +112,18 @@ class ScreenCaptureService : Service() {
         resultCode: Int,
         resultData: Intent
     ) {
+        stopping = false
+
         val manager = getSystemService(
             Context.MEDIA_PROJECTION_SERVICE
         ) as MediaProjectionManager
 
-        projection = manager.getMediaProjection(
+        val newProjection = manager.getMediaProjection(
             resultCode,
             resultData
         )
+
+        projection = newProjection
 
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels
@@ -102,6 +132,7 @@ class ScreenCaptureService : Service() {
 
         handlerThread = HandlerThread("ScreenCaptureThread")
         handlerThread?.start()
+
         captureHandler = Handler(handlerThread!!.looper)
 
         imageReader = ImageReader.newInstance(
@@ -111,56 +142,78 @@ class ScreenCaptureService : Service() {
             2
         )
 
-        projection?.registerCallback(
+        newProjection.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
                     stopCapture()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             },
             captureHandler
         )
 
-        virtualDisplay = projection?.createVirtualDisplay(
-            "MSM Screen Capture",
-            width,
-            height,
-            density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
-            null,
-            captureHandler
-        )
-
         imageReader?.setOnImageAvailableListener(
             { reader ->
-                val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+
+                val image = try {
+                    reader.acquireLatestImage()
+                } catch (e: Exception) {
+                    null
+                } ?: return@setOnImageAvailableListener
 
                 try {
+                    val now = SystemClock.elapsedRealtime()
+
+                    if (now - lastFrameTime < FRAME_INTERVAL_MS) {
+                        return@setOnImageAvailableListener
+                    }
+
+                    lastFrameTime = now
+
                     val plane = image.planes[0]
                     val buffer = plane.buffer
                     val pixelStride = plane.pixelStride
                     val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * width
+                    val rowPadding =
+                        rowStride - pixelStride * width
 
-                    val bitmap = Bitmap.createBitmap(
-                        width + rowPadding / pixelStride,
+                    val paddedWidth =
+                        width + rowPadding / pixelStride
+
+                    val fullBitmap = Bitmap.createBitmap(
+                        paddedWidth,
                         height,
                         Bitmap.Config.ARGB_8888
                     )
 
-                    bitmap.copyPixelsFromBuffer(buffer)
+                    buffer.rewind()
+                    fullBitmap.copyPixelsFromBuffer(buffer)
 
-                    val cropped = Bitmap.createBitmap(
-                        bitmap,
-                        0,
-                        0,
-                        width,
-                        height
-                    )
+                    val newBitmap =
+                        if (paddedWidth == width) {
+                            fullBitmap
+                        } else {
+                            val cropped = Bitmap.createBitmap(
+                                fullBitmap,
+                                0,
+                                0,
+                                width,
+                                height
+                            )
+                            fullBitmap.recycle()
+                            cropped
+                        }
 
-                    latestBitmap = cropped
-                    bitmap.recycle()
+                    val oldBitmap = latestBitmap
+                    latestBitmap = newBitmap
+
+                    if (oldBitmap != null &&
+                        oldBitmap !== newBitmap &&
+                        !oldBitmap.isRecycled
+                    ) {
+                        oldBitmap.recycle()
+                    }
 
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -170,9 +223,21 @@ class ScreenCaptureService : Service() {
             },
             captureHandler
         )
+
+        virtualDisplay = newProjection.createVirtualDisplay(
+            "MSM Screen Capture",
+            width,
+            height,
+            density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader?.surface,
+            null,
+            captureHandler
+        )
     }
 
     private fun createNotification(): Notification {
+
         val manager = getSystemService(
             NotificationManager::class.java
         )
@@ -186,41 +251,80 @@ class ScreenCaptureService : Service() {
             manager.createNotificationChannel(channel)
         }
 
-        return if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("MSM Prediction")
-                .setContentText("Screen capture is running")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setContentTitle("MSM Prediction")
-                .setContentText("Screen capture is running")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .build()
+        val stopIntent = Intent(
+            this,
+            ScreenCaptureService::class.java
+        ).apply {
+            action = ACTION_STOP
         }
+
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            2001,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder =
+            if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+
+        return builder
+            .setContentTitle("MSM Prediction")
+            .setContentText("Screen capture is running")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .addAction(
+                android.R.drawable.ic_media_pause,
+                "STOP",
+                stopPendingIntent
+            )
+            .build()
     }
 
     private fun stopCapture() {
+
+        if (stopping) return
+        stopping = true
+
         virtualDisplay?.release()
         virtualDisplay = null
 
+        imageReader?.setOnImageAvailableListener(null, null)
         imageReader?.close()
         imageReader = null
 
-        projection?.stop()
+        val oldProjection = projection
         projection = null
+
+        try {
+            oldProjection?.stop()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
 
         handlerThread?.quitSafely()
         handlerThread = null
         captureHandler = null
 
+        val oldBitmap = latestBitmap
         latestBitmap = null
+
+        if (oldBitmap != null && !oldBitmap.isRecycled) {
+            oldBitmap.recycle()
+        }
+
+        lastFrameTime = 0L
     }
 
     override fun onDestroy() {
         stopCapture()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
@@ -228,3 +332,4 @@ class ScreenCaptureService : Service() {
         return null
     }
 }
+
