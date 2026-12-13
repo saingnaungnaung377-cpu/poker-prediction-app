@@ -1,10 +1,10 @@
 
 package com.msm.prediction
 
+import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.content.ContentValues
 
 data class Prediction(
     val id: Long,
@@ -38,7 +38,7 @@ class PredictionDatabase(context: Context) :
         oldVersion: Int,
         newVersion: Int
     ) {
-        // Database upgrade
+        // Keep existing records during upgrades.
     }
 
     fun savePrediction(
@@ -46,6 +46,18 @@ class PredictionDatabase(context: Context) :
         predictedRank: String,
         predictedSuit: String
     ): Long {
+
+        val exists = readableDatabase.rawQuery(
+            "SELECT 1 FROM predictions WHERE round_id = ? LIMIT 1",
+            arrayOf(roundId)
+        ).use {
+            it.moveToFirst()
+        }
+
+        if (exists) {
+            return -2L
+        }
+
         val values = ContentValues().apply {
             put("round_id", roundId)
             put("predicted_rank", predictedRank)
@@ -54,7 +66,9 @@ class PredictionDatabase(context: Context) :
         }
 
         return writableDatabase.insert(
-            "predictions", null, values
+            "predictions",
+            null,
+            values
         )
     }
 
@@ -63,6 +77,7 @@ class PredictionDatabase(context: Context) :
         actualRank: String,
         actualSuit: String
     ): Int {
+
         val values = ContentValues().apply {
             put("actual_rank", actualRank)
             put("actual_suit", actualSuit)
@@ -77,6 +92,7 @@ class PredictionDatabase(context: Context) :
     }
 
     fun getAllPredictions(): List<Prediction> {
+
         val results = mutableListOf<Prediction>()
 
         val cursor = readableDatabase.rawQuery(
@@ -86,15 +102,30 @@ class PredictionDatabase(context: Context) :
 
         cursor.use {
             while (it.moveToNext()) {
+
                 results.add(
                     Prediction(
-                        id = it.getLong(it.getColumnIndexOrThrow("id")),
-                        roundId = it.getString(it.getColumnIndexOrThrow("round_id")),
-                        predictedRank = it.getString(it.getColumnIndexOrThrow("predicted_rank")) ?: "",
-                        predictedSuit = it.getString(it.getColumnIndexOrThrow("predicted_suit")) ?: "",
-                        actualRank = it.getString(it.getColumnIndexOrThrow("actual_rank")) ?: "",
-                        actualSuit = it.getString(it.getColumnIndexOrThrow("actual_suit")) ?: "",
-                        createdAt = it.getLong(it.getColumnIndexOrThrow("created_at"))
+                        id = it.getLong(
+                            it.getColumnIndexOrThrow("id")
+                        ),
+                        roundId = it.getString(
+                            it.getColumnIndexOrThrow("round_id")
+                        ) ?: "",
+                        predictedRank = it.getString(
+                            it.getColumnIndexOrThrow("predicted_rank")
+                        ) ?: "",
+                        predictedSuit = it.getString(
+                            it.getColumnIndexOrThrow("predicted_suit")
+                        ) ?: "",
+                        actualRank = it.getString(
+                            it.getColumnIndexOrThrow("actual_rank")
+                        ) ?: "",
+                        actualSuit = it.getString(
+                            it.getColumnIndexOrThrow("actual_suit")
+                        ) ?: "",
+                        createdAt = it.getLong(
+                            it.getColumnIndexOrThrow("created_at")
+                        )
                     )
                 )
             }
