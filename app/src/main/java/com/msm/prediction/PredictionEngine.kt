@@ -15,6 +15,8 @@ object PredictionEngine {
 
     private const val MINIMUM_HISTORY = 5
 
+    private val VALID_RANKS = setOf("J", "Q", "K")
+
     fun predictHistory(
         ranks: List<String>
     ): PredictionResult {
@@ -22,16 +24,16 @@ object PredictionEngine {
         val history = ranks.map {
             it.trim().uppercase()
         }.filter {
-            it in listOf(
-                "A", "K", "Q", "J", "10",
-                "9", "8", "7", "6", "5",
-                "4", "3", "2"
-            )
+            it in VALID_RANKS
         }
 
         if (history.size < MINIMUM_HISTORY) {
             return PredictionResult(
-                false, "", "", 0.0, 0.0,
+                false,
+                "",
+                "",
+                0.0,
+                0.0,
                 history.size,
                 "History: ${history.size} / $MINIMUM_HISTORY"
             )
@@ -43,21 +45,28 @@ object PredictionEngine {
             .zipWithNext()
             .filter { it.first == lastRank }
             .map { it.second }
+            .filter { it in VALID_RANKS }
 
         val candidates = if (transitions.size >= 2) {
             transitions
         } else {
             history.dropLast(1)
+                .filter { it in VALID_RANKS }
         }
 
         val counts = candidates.groupingBy {
             it
         }.eachCount()
 
-        val best = counts.maxByOrNull {
-            it.value
-        } ?: return PredictionResult(
-            false, "", "", 0.0, 0.0,
+        val best = counts.maxWithOrNull(
+            compareBy<Map.Entry<String, Int>> { it.value }
+                .thenBy { it.key }
+        ) ?: return PredictionResult(
+            false,
+            "",
+            "",
+            0.0,
+            0.0,
             history.size,
             "Not enough usable history"
         )
@@ -84,7 +93,7 @@ object PredictionEngine {
     fun predict(records: List<Prediction>): PredictionResult {
 
         val valid = records.filter {
-            it.actualRank.isNotBlank() &&
+            it.actualRank.trim().uppercase() in VALID_RANKS &&
             it.actualSuit.isNotBlank()
         }
 
@@ -92,7 +101,11 @@ object PredictionEngine {
 
         if (total < 30) {
             return PredictionResult(
-                false, "", "", 0.0, 0.0,
+                false,
+                "",
+                "",
+                0.0,
+                0.0,
                 total,
                 "Insufficient manual records: $total / 30"
             )
@@ -106,13 +119,24 @@ object PredictionEngine {
             it.actualSuit.trim()
         }.eachCount()
 
-        val bestRank = rankCounts.maxByOrNull { it.value }
-        val bestSuit = suitCounts.maxByOrNull { it.value }
+        val bestRank = rankCounts.maxWithOrNull(
+            compareBy<Map.Entry<String, Int>> { it.value }
+                .thenBy { it.key }
+        )
+
+        val bestSuit = suitCounts.maxByOrNull {
+            it.value
+        }
 
         if (bestRank == null || bestSuit == null) {
             return PredictionResult(
-                false, "", "", 0.0, 0.0,
-                total, "Insufficient Data"
+                false,
+                "",
+                "",
+                0.0,
+                0.0,
+                total,
+                "Insufficient Data"
             )
         }
 
@@ -127,4 +151,3 @@ object PredictionEngine {
         )
     }
 }
-
