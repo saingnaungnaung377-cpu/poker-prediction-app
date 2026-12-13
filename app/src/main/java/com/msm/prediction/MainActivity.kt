@@ -1,3 +1,4 @@
+
 package com.msm.prediction
 
 import android.app.Activity
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
         }
 
         val historyButton = Button(this).apply {
-            text = "VIEW HISTORY"
+            text = "VIEW HISTORY & ACCURACY"
             setOnClickListener {
                 showHistory()
             }
@@ -155,8 +156,33 @@ class MainActivity : Activity() {
         status.setTextColor(color)
     }
 
+    private fun formatAccuracy(correct: Int, total: Int): String {
+        if (total == 0) return "0.0%"
+
+        val percentage = correct * 1000 / total / 10.0
+        return "$percentage%"
+    }
+
     private fun showHistory() {
         val history = database.getAllPredictions()
+
+        val completed = history.filter {
+            it.actualRank.isNotEmpty() &&
+            it.actualSuit.isNotEmpty()
+        }
+
+        val rankCorrect = completed.count {
+            it.predictedRank.equals(it.actualRank, ignoreCase = true)
+        }
+
+        val suitCorrect = completed.count {
+            it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
+        }
+
+        val exactCorrect = completed.count {
+            it.predictedRank.equals(it.actualRank, ignoreCase = true) &&
+            it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
+        }
 
         val historyLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -165,12 +191,38 @@ class MainActivity : Activity() {
         }
 
         val heading = TextView(this).apply {
-            text = "PREDICTION HISTORY (${history.size})"
-            textSize = 22f
+            text = "ACCURACY DASHBOARD"
+            textSize = 24f
             setTextColor(Color.WHITE)
         }
 
         historyLayout.addView(heading)
+
+        val stats = TextView(this).apply {
+            text = """
+                Total Rounds: ${history.size}
+                Completed Rounds: ${completed.size}
+                Pending Rounds: ${history.size - completed.size}
+
+                Rank Accuracy: ${formatAccuracy(rankCorrect, completed.size)}
+                Suit Accuracy: ${formatAccuracy(suitCorrect, completed.size)}
+                Exact Match: ${formatAccuracy(exactCorrect, completed.size)}
+            """.trimIndent()
+
+            textSize = 18f
+            setTextColor(Color.GREEN)
+            setPadding(0, 20, 0, 24)
+        }
+
+        historyLayout.addView(stats)
+
+        val historyHeading = TextView(this).apply {
+            text = "PREDICTION HISTORY"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+        }
+
+        historyLayout.addView(historyHeading)
 
         if (history.isEmpty()) {
             val empty = TextView(this).apply {
@@ -183,22 +235,26 @@ class MainActivity : Activity() {
 
         for (item in history) {
 
-            val resultText = if (item.actualRank.isEmpty()) {
+            val resultText = if (item.actualRank.isEmpty() ||
+                item.actualSuit.isEmpty()) {
+
                 "Actual: Pending\nStatus: Waiting for result"
+
             } else {
-                val rankCorrect =
-                    item.predictedRank.equals(item.actualRank, ignoreCase = true)
 
-                val suitCorrect =
-                    item.predictedSuit.equals(item.actualSuit, ignoreCase = true)
+                val rankMatch = item.predictedRank.equals(
+                    item.actualRank, ignoreCase = true
+                )
 
-                val exactCorrect = rankCorrect && suitCorrect
+                val suitMatch = item.predictedSuit.equals(
+                    item.actualSuit, ignoreCase = true
+                )
 
                 """
                 Actual: ${item.actualRank} / ${item.actualSuit}
-                Rank: ${if (rankCorrect) "CORRECT" else "WRONG"}
-                Suit: ${if (suitCorrect) "CORRECT" else "WRONG"}
-                Exact Match: ${if (exactCorrect) "CORRECT" else "WRONG"}
+                Rank: ${if (rankMatch) "CORRECT" else "WRONG"}
+                Suit: ${if (suitMatch) "CORRECT" else "WRONG"}
+                Exact Match: ${if (rankMatch && suitMatch) "CORRECT" else "WRONG"}
                 """.trimIndent()
             }
 
@@ -221,7 +277,7 @@ class MainActivity : Activity() {
         val backButton = Button(this).apply {
             text = "BACK"
             setOnClickListener {
-                onCreate(null)
+                recreate()
             }
         }
 
@@ -239,4 +295,3 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
-
