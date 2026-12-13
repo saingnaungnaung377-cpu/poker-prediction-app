@@ -3,6 +3,7 @@ package com.msm.prediction
 
 import android.app.Activity
 import android.os.Bundle
+import android.content.Intent
 import android.graphics.Color
 import android.view.Gravity
 import android.widget.Button
@@ -10,12 +11,19 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
     private lateinit var database: PredictionDatabase
     private lateinit var layout: LinearLayout
     private lateinit var status: TextView
+
+    companion object {
+        private const val CSV_REQUEST_CODE = 1001
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,14 +64,12 @@ class MainActivity : Activity() {
                         result == -2L -> {
                             showStatus("This Round ID already exists!", Color.YELLOW)
                         }
-
                         result != -1L -> {
                             showStatus("Prediction saved!", Color.GREEN)
                             roundInput.text.clear()
                             rankInput.text.clear()
                             suitInput.text.clear()
                         }
-
                         else -> {
                             showStatus("Save failed!", Color.RED)
                         }
@@ -122,6 +128,13 @@ class MainActivity : Activity() {
             }
         }
 
+        val exportButton = Button(this).apply {
+            text = "EXPORT CSV BACKUP"
+            setOnClickListener {
+                exportCsv()
+            }
+        }
+
         status = TextView(this).apply {
             text = "Database: Ready"
             textSize = 16f
@@ -141,6 +154,7 @@ class MainActivity : Activity() {
         layout.addView(actualSuitInput)
         layout.addView(actualButton)
         layout.addView(historyButton)
+        layout.addView(exportButton)
         layout.addView(status)
 
         val scrollView = ScrollView(this).apply {
@@ -169,6 +183,84 @@ class MainActivity : Activity() {
 
         val percentage = correct * 1000 / total / 10.0
         return "$percentage%"
+    }
+
+    private fun csvEscape(value: String): String {
+        return "\"" + value.replace("\"", "\"\"") + "\""
+    }
+
+    private fun exportCsv() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "MSM_Prediction_Backup.csv")
+        }
+
+        startActivityForResult(intent, CSV_REQUEST_CODE)
+    }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == CSV_REQUEST_CODE && resultCode == RESULT_OK) {
+            val uri = data?.data
+
+            if (uri == null) {
+                showStatus("Backup location not selected", Color.YELLOW)
+                return
+            }
+
+            try {
+                val history = database.getAllPredictions()
+
+                val dateFormat = SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss",
+                    Locale.US
+                )
+
+                val output = StringBuilder()
+
+                output.append(
+                    "Round ID,Predicted Rank,Predicted Suit," +
+                    "Actual Rank,Actual Suit,Created At\n"
+                )
+
+                for (item in history) {
+                    val row = listOf(
+                        item.roundId,
+                        item.predictedRank,
+                        item.predictedSuit,
+                        item.actualRank,
+                        item.actualSuit,
+                        dateFormat.format(Date(item.createdAt))
+                    )
+
+                    output.append(
+                        row.joinToString(",") { csvEscape(it) }
+                    )
+                    output.append("\n")
+                }
+
+                contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(0xEF)
+                    stream.write(0xBB)
+                    stream.write(0xBF)
+                    stream.write(output.toString().toByteArray(Charsets.UTF_8))
+                } ?: throw Exception("Cannot open backup file")
+
+                showStatus(
+                    "CSV backup exported: ${history.size} records",
+                    Color.GREEN
+                )
+
+            } catch (e: Exception) {
+                showStatus("Backup failed: ${e.message}", Color.RED)
+            }
+        }
     }
 
     private fun showHistory() {
