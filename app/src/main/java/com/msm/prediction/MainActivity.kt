@@ -11,7 +11,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,9 +24,6 @@ class MainActivity : Activity() {
     companion object {
         private const val CSV_REQUEST_CODE = 1001
     }
-
-    private var screenCaptureResultCode: Int = 0
-    private var screenCaptureData: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,6 +103,7 @@ class MainActivity : Activity() {
                     showStatus("Please fill in all actual fields", Color.YELLOW)
                 } else {
                     val result = database.saveActualResult(round, rank, suit)
+
                     if (result > 0) {
                         showStatus("Actual result saved!", Color.GREEN)
                         actualRoundInput.text.clear()
@@ -136,6 +133,15 @@ class MainActivity : Activity() {
             }
         }
 
+        val ocrButton = Button(this).apply {
+            text = "OPEN OCR TEST"
+            setOnClickListener {
+                startActivity(
+                    Intent(this@MainActivity, OcrTestActivity::class.java)
+                )
+            }
+        }
+
         status = TextView(this).apply {
             text = "Database: Ready"
             textSize = 16f
@@ -157,6 +163,7 @@ class MainActivity : Activity() {
         layout.addView(historyButton)
         layout.addView(exportButton)
         layout.addView(captureButton)
+        layout.addView(ocrButton)
         layout.addView(status)
 
         setContentView(ScrollView(this).apply {
@@ -205,9 +212,6 @@ class MainActivity : Activity() {
 
         if (ScreenCapturePermission.isPermissionResult(requestCode, resultCode)) {
             if (data != null) {
-                screenCaptureResultCode = resultCode
-                screenCaptureData = data
-
                 val serviceIntent = Intent(
                     this,
                     ScreenCaptureService::class.java
@@ -265,6 +269,7 @@ class MainActivity : Activity() {
                         item.actualSuit,
                         dateFormat.format(Date(item.createdAt))
                     )
+
                     output.append(row.joinToString(",") { csvEscape(it) })
                     output.append("\n")
                 }
@@ -288,6 +293,7 @@ class MainActivity : Activity() {
 
     private fun showHistory() {
         val history = database.getAllPredictions()
+
         val completed = history.filter {
             it.actualRank.isNotEmpty() && it.actualSuit.isNotEmpty()
         }
@@ -295,9 +301,11 @@ class MainActivity : Activity() {
         val rankCorrect = completed.count {
             it.predictedRank.equals(it.actualRank, ignoreCase = true)
         }
+
         val suitCorrect = completed.count {
             it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
         }
+
         val exactCorrect = completed.count {
             it.predictedRank.equals(it.actualRank, ignoreCase = true) &&
             it.predictedSuit.equals(it.actualSuit, ignoreCase = true)
