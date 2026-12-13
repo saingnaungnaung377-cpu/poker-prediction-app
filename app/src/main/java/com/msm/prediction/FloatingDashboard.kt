@@ -72,7 +72,7 @@ object FloatingDashboard {
         }
 
         statusText = TextView(appContext).apply {
-            text = "Card Parser Ready"
+            text = "Enhanced Card Reader Ready"
             textSize = 12f
             setTextColor(Color.GREEN)
             setPadding(0, 10, 0, 10)
@@ -82,7 +82,7 @@ object FloatingDashboard {
             text = "Card history will appear here"
             textSize = 13f
             setTextColor(Color.WHITE)
-            maxLines = 15
+            maxLines = 18
         }
 
         val readButton = Button(appContext).apply {
@@ -173,7 +173,7 @@ object FloatingDashboard {
 
         val original = ScreenCaptureService.latestBitmap
 
-        if (original == null) {
+        if (original == null || original.isRecycled) {
             statusText?.text = "No captured screen found"
             statusText?.setTextColor(Color.RED)
             return
@@ -185,9 +185,9 @@ object FloatingDashboard {
         )
 
         val left = (screenCopy.width * 0.17f).toInt()
-        val top = (screenCopy.height * 0.11f).toInt()
+        val top = (screenCopy.height * 0.10f).toInt()
         val cropWidth = (screenCopy.width * 0.66f).toInt()
-        val cropHeight = (screenCopy.height * 0.10f).toInt()
+        val cropHeight = (screenCopy.height * 0.12f).toInt()
 
         if (left + cropWidth > screenCopy.width ||
             top + cropHeight > screenCopy.height ||
@@ -199,7 +199,7 @@ object FloatingDashboard {
             return
         }
 
-        val historyBitmap = Bitmap.createBitmap(
+        val cropped = Bitmap.createBitmap(
             screenCopy,
             left,
             top,
@@ -209,18 +209,27 @@ object FloatingDashboard {
 
         screenCopy.recycle()
 
-        statusText?.text = "Reading card history..."
+        val enhanced = Bitmap.createScaledBitmap(
+            cropped,
+            cropped.width * 3,
+            cropped.height * 3,
+            true
+        )
+
+        cropped.recycle()
+
+        statusText?.text = "Enhanced OCR reading..."
         statusText?.setTextColor(Color.YELLOW)
 
         TextRecognitionHelper.recognizeText(
-            historyBitmap,
+            enhanced,
             onSuccess = { text ->
 
                 val parsed = CardHistoryParser.parse(text)
 
                 Handler(Looper.getMainLooper()).post {
 
-                    statusText?.text = "Card Parser completed"
+                    statusText?.text = "Enhanced OCR completed"
                     statusText?.setTextColor(Color.GREEN)
 
                     resultText?.text = buildString {
@@ -247,7 +256,7 @@ object FloatingDashboard {
                     }
                 }
 
-                historyBitmap.recycle()
+                enhanced.recycle()
             },
             onFailure = { error ->
 
@@ -257,7 +266,7 @@ object FloatingDashboard {
                     statusText?.setTextColor(Color.RED)
                 }
 
-                historyBitmap.recycle()
+                enhanced.recycle()
             }
         )
     }
