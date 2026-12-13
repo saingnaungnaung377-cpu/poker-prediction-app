@@ -9,8 +9,12 @@ data class CardHistoryResult(
 
 object CardHistoryParser {
 
-    private val rankPattern = Regex("[KQJ]")
-    private val percentagePattern = Regex("\\d+(?:\\.\\d+)?%")
+    // Match only standalone card ranks, not letters inside words.
+    private val rankPattern =
+        Regex("(?<![A-Z0-9])(?:10|[2-9]|A|K|Q|J)(?![A-Z0-9])")
+
+    private val percentagePattern =
+        Regex("\\d+(?:\\.\\d+)?%")
 
     fun parse(ocrText: String): CardHistoryResult {
 
@@ -22,26 +26,17 @@ object CardHistoryParser {
             val cleanLine = line.trim().uppercase()
 
             if (cleanLine.isEmpty()) continue
-
-            // Ignore game ID
             if (cleanLine.contains("ID:")) continue
 
-            // Extract percentages separately
-            val foundPercentages =
-                percentagePattern.findAll(cleanLine)
-
-            for (match in foundPercentages) {
-                percentages.add(match.value)
+            percentagePattern.findAll(cleanLine).forEach {
+                percentages.add(it.value)
             }
 
-            // Extract card ranks from lines without percentages
             if (!cleanLine.contains("%") &&
                 !cleanLine.any { it.isDigit() }
             ) {
-                val foundRanks = rankPattern.findAll(cleanLine)
-
-                for (match in foundRanks) {
-                    ranks.add(match.value)
+                rankPattern.findAll(cleanLine).forEach {
+                    ranks.add(it.value)
                 }
             }
         }
