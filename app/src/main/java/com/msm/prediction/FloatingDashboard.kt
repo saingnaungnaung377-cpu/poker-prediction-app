@@ -48,7 +48,6 @@ object FloatingDashboard {
     }
 
     fun show(context: Context) {
-
         if (!hasPermission(context)) return
         if (floatingView != null) return
 
@@ -72,23 +71,23 @@ object FloatingDashboard {
         }
 
         statusText = TextView(appContext).apply {
-            text = "Enhanced Card Reader Ready"
+            text = "Prediction Engine Ready"
             textSize = 12f
             setTextColor(Color.GREEN)
             setPadding(0, 10, 0, 10)
         }
 
         resultText = TextView(appContext).apply {
-            text = "Card history will appear here"
+            text = "Waiting for card history..."
             textSize = 13f
             setTextColor(Color.WHITE)
-            maxLines = 18
+            maxLines = 24
         }
 
         val readButton = Button(appContext).apply {
-            text = "READ CARD HISTORY"
+            text = "READ CARD HISTORY + PREDICT"
             setOnClickListener {
-                readCardHistory()
+                readCardHistory(appContext)
             }
         }
 
@@ -134,7 +133,6 @@ object FloatingDashboard {
                 view: View,
                 event: MotionEvent
             ): Boolean {
-
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         initialX = params.x
@@ -155,7 +153,6 @@ object FloatingDashboard {
                         return false
                     }
                 }
-
                 return false
             }
         })
@@ -169,8 +166,7 @@ object FloatingDashboard {
         }
     }
 
-    private fun readCardHistory() {
-
+    private fun readCardHistory(context: Context) {
         val original = ScreenCaptureService.latestBitmap
 
         if (original == null || original.isRecycled) {
@@ -179,10 +175,17 @@ object FloatingDashboard {
             return
         }
 
-        val screenCopy = original.copy(
-            Bitmap.Config.ARGB_8888,
-            false
-        )
+        val screenCopy = try {
+            original.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (e: Exception) {
+            null
+        }
+
+        if (screenCopy == null) {
+            statusText?.text = "Screen copy failed"
+            statusText?.setTextColor(Color.RED)
+            return
+        }
 
         val left = (screenCopy.width * 0.17f).toInt()
         val top = (screenCopy.height * 0.10f).toInt()
@@ -218,7 +221,7 @@ object FloatingDashboard {
 
         cropped.recycle()
 
-        statusText?.text = "Enhanced OCR reading..."
+        statusText?.text = "Reading history and analyzing..."
         statusText?.setTextColor(Color.YELLOW)
 
         TextRecognitionHelper.recognizeText(
@@ -227,12 +230,69 @@ object FloatingDashboard {
 
                 val parsed = CardHistoryParser.parse(text)
 
+                val prediction = try {
+                    val database = PredictionDatabase(context)
+                    try {
+                        PredictionEngine.predict(
+                            database.getAllPredictions()
+                        )
+                    } finally {
+                        database.close()
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+
                 Handler(Looper.getMainLooper()).post {
 
-                    statusText?.text = "Enhanced OCR completed"
+                    statusText?.text = "OCR and Analysis Completed"
                     statusText?.setTextColor(Color.GREEN)
 
                     resultText?.text = buildString {
+
+                        append("===== PREDICTION =====\n")
+
+                        if (prediction == null) {
+                            append("Database analysis failed\n")
+                        } else if (!prediction.ready) {
+                            append("Insufficient Data\n")
+                            append(prediction.message)
+                            append("\n")
+                            append("Verified results: ")
+                            append(prediction.sampleCount)
+                            append("\n")
+                        } else {
+                            append("Predicted Rank: ")
+                            append(prediction.predictedRank)
+                            append("\n")
+
+                            append("Predicted Suit: ")
+                            append(prediction.predictedSuit)
+                            append("\n")
+
+                            append("Historical Rank Frequency: ")
+                            append(
+                                "%.1f%%".format(
+                                    prediction.rankFrequency
+                                )
+                            )
+                            append("\n")
+
+                            append("Historical Suit Frequency: ")
+                            append(
+                                "%.1f%%".format(
+                                    prediction.suitFrequency
+                                )
+                            )
+                            append("\n")
+
+                            append("Verified Records: ")
+                            append(prediction.sampleCount)
+                            append("\n")
+                        }
+
+                        append("\n===== OCR HISTORY =====\n")
+
                         append("Detected Ranks:\n")
                         append(
                             if (parsed.ranks.isEmpty()) {
@@ -253,6 +313,11 @@ object FloatingDashboard {
 
                         append("\n\nRaw OCR:\n")
                         append(text)
+
+                        append(
+                            "\n\nNote: Historical frequency is not " +
+                                    "a guaranteed future result."
+                        )
                     }
                 }
 
@@ -287,6 +352,8 @@ object FloatingDashboard {
     }
 
     private fun dp(context: Context, value: Int): Int {
-        return (value * context.resources.displayMetrics.density).toInt()
+        return (
+            value * context.resources.displayMetrics.density
+        ).toInt()
     }
 }
