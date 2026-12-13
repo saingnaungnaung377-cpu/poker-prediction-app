@@ -1,4 +1,3 @@
-
 package com.msm.prediction
 
 import android.app.Activity
@@ -35,34 +34,73 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        val roundInput = createInput("Round ID")
+        val roundInput = createInput("Prediction Round ID")
         val rankInput = createInput("Predicted Rank")
         val suitInput = createInput("Predicted Suit")
 
         val saveButton = Button(this).apply {
             text = "SAVE PREDICTION"
+
             setOnClickListener {
                 val round = roundInput.text.toString().trim()
                 val rank = rankInput.text.toString().trim()
                 val suit = suitInput.text.toString().trim()
 
                 if (round.isEmpty() || rank.isEmpty() || suit.isEmpty()) {
-                    status.text = "Please fill in all fields"
-                    status.setTextColor(Color.YELLOW)
+                    showStatus("Please fill in all prediction fields", Color.YELLOW)
                 } else {
-                    val result = database.savePrediction(
-                        round, rank, suit
-                    )
+                    val result = database.savePrediction(round, rank, suit)
 
                     if (result != -1L) {
-                        status.text = "Saved successfully!"
-                        status.setTextColor(Color.GREEN)
+                        showStatus("Prediction saved!", Color.GREEN)
                         roundInput.text.clear()
                         rankInput.text.clear()
                         suitInput.text.clear()
                     } else {
-                        status.text = "Save failed!"
-                        status.setTextColor(Color.RED)
+                        showStatus("Save failed!", Color.RED)
+                    }
+                }
+            }
+        }
+
+        val divider = TextView(this).apply {
+            text = "------------------------------"
+            textSize = 18f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+        }
+
+        val actualHeading = TextView(this).apply {
+            text = "ENTER ACTUAL RESULT"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+
+        val actualRoundInput = createInput("Actual Round ID")
+        val actualRankInput = createInput("Actual Rank")
+        val actualSuitInput = createInput("Actual Suit")
+
+        val actualButton = Button(this).apply {
+            text = "SAVE ACTUAL RESULT"
+
+            setOnClickListener {
+                val round = actualRoundInput.text.toString().trim()
+                val rank = actualRankInput.text.toString().trim()
+                val suit = actualSuitInput.text.toString().trim()
+
+                if (round.isEmpty() || rank.isEmpty() || suit.isEmpty()) {
+                    showStatus("Please fill in all actual fields", Color.YELLOW)
+                } else {
+                    val result = database.saveActualResult(round, rank, suit)
+
+                    if (result > 0) {
+                        showStatus("Actual result saved!", Color.GREEN)
+                        actualRoundInput.text.clear()
+                        actualRankInput.text.clear()
+                        actualSuitInput.text.clear()
+                    } else {
+                        showStatus("Round ID not found!", Color.RED)
                     }
                 }
             }
@@ -87,10 +125,20 @@ class MainActivity : Activity() {
         layout.addView(rankInput)
         layout.addView(suitInput)
         layout.addView(saveButton)
+        layout.addView(divider)
+        layout.addView(actualHeading)
+        layout.addView(actualRoundInput)
+        layout.addView(actualRankInput)
+        layout.addView(actualSuitInput)
+        layout.addView(actualButton)
         layout.addView(historyButton)
         layout.addView(status)
 
-        setContentView(layout)
+        val scrollView = ScrollView(this).apply {
+            addView(layout)
+        }
+
+        setContentView(scrollView)
     }
 
     private fun createInput(hintText: String): EditText {
@@ -100,6 +148,11 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
         }
+    }
+
+    private fun showStatus(message: String, color: Int) {
+        status.text = message
+        status.setTextColor(color)
     }
 
     private fun showHistory() {
@@ -129,24 +182,46 @@ class MainActivity : Activity() {
         }
 
         for (item in history) {
+
+            val resultText = if (item.actualRank.isEmpty()) {
+                "Actual: Pending\nStatus: Waiting for result"
+            } else {
+                val rankCorrect =
+                    item.predictedRank.equals(item.actualRank, ignoreCase = true)
+
+                val suitCorrect =
+                    item.predictedSuit.equals(item.actualSuit, ignoreCase = true)
+
+                val exactCorrect = rankCorrect && suitCorrect
+
+                """
+                Actual: ${item.actualRank} / ${item.actualSuit}
+                Rank: ${if (rankCorrect) "CORRECT" else "WRONG"}
+                Suit: ${if (suitCorrect) "CORRECT" else "WRONG"}
+                Exact Match: ${if (exactCorrect) "CORRECT" else "WRONG"}
+                """.trimIndent()
+            }
+
             val record = TextView(this).apply {
                 text = """
                     Round: ${item.roundId}
                     Predicted: ${item.predictedRank} / ${item.predictedSuit}
-                    Actual: ${if (item.actualRank.isEmpty()) "Pending" else item.actualRank + " / " + item.actualSuit}
+                    $resultText
                     -------------------------
                 """.trimIndent()
+
                 textSize = 16f
                 setTextColor(Color.WHITE)
                 setPadding(0, 12, 0, 12)
             }
+
             historyLayout.addView(record)
         }
 
         val backButton = Button(this).apply {
             text = "BACK"
             setOnClickListener {
-                recreate()
+                onCreate(null)
             }
         }
 
@@ -164,3 +239,4 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 }
+
