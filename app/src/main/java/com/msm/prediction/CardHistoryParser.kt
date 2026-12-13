@@ -10,16 +10,12 @@ data class CardHistoryResult(
 object CardHistoryParser {
 
     private val rankPattern =
-        Regex("(?<![A-Z0-9])(?:10|[2-9]|A|K|Q|J)(?![A-Z0-9])")
+        Regex("(?<![A-Z0-9])(?:J|Q|K)(?![A-Z0-9])")
 
     private val percentagePattern =
         Regex("\\d+(?:\\.\\d+)?%")
 
-    private val validRanks = setOf(
-        "A", "K", "Q", "J", "10",
-        "9", "8", "7", "6", "5",
-        "4", "3", "2"
-    )
+    private val validRanks = setOf("J", "Q", "K")
 
     fun parse(ocrText: String): CardHistoryResult {
         val ranks = mutableListOf<String>()
@@ -27,7 +23,6 @@ object CardHistoryParser {
 
         for (line in ocrText.lines()) {
             val cleanLine = line.trim().uppercase()
-
             if (cleanLine.isEmpty()) continue
             if (cleanLine.contains("ID:")) continue
 
@@ -35,14 +30,11 @@ object CardHistoryParser {
                 percentages.add(it.value)
             }
 
-            if (
-                cleanLine.contains("%") ||
-                cleanLine.any { it.isDigit() }
-            ) {
-                continue
-            }
+            val rankText = cleanLine
+                .replace(percentagePattern, " ")
+                .replace(Regex("[^A-Z]"), " ")
 
-            rankPattern.findAll(cleanLine).forEach {
+            rankPattern.findAll(rankText).forEach {
                 val rank = it.value
                 if (rank in validRanks) {
                     ranks.add(rank)
