@@ -1,9 +1,20 @@
+
 package com.msm.prediction
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.content.ContentValues
+
+data class Prediction(
+    val id: Long,
+    val roundId: String,
+    val predictedRank: String,
+    val predictedSuit: String,
+    val actualRank: String,
+    val actualSuit: String,
+    val createdAt: Long
+)
 
 class PredictionDatabase(context: Context) :
     SQLiteOpenHelper(context, "prediction.db", null, 1) {
@@ -27,7 +38,7 @@ class PredictionDatabase(context: Context) :
         oldVersion: Int,
         newVersion: Int
     ) {
-        // Future database upgrades
+        // Database upgrade
     }
 
     fun savePrediction(
@@ -43,9 +54,7 @@ class PredictionDatabase(context: Context) :
         }
 
         return writableDatabase.insert(
-            "predictions",
-            null,
-            values
+            "predictions", null, values
         )
     }
 
@@ -66,5 +75,31 @@ class PredictionDatabase(context: Context) :
             arrayOf(roundId)
         )
     }
-}
 
+    fun getAllPredictions(): List<Prediction> {
+        val results = mutableListOf<Prediction>()
+
+        val cursor = readableDatabase.rawQuery(
+            "SELECT * FROM predictions ORDER BY id DESC",
+            null
+        )
+
+        cursor.use {
+            while (it.moveToNext()) {
+                results.add(
+                    Prediction(
+                        id = it.getLong(it.getColumnIndexOrThrow("id")),
+                        roundId = it.getString(it.getColumnIndexOrThrow("round_id")),
+                        predictedRank = it.getString(it.getColumnIndexOrThrow("predicted_rank")) ?: "",
+                        predictedSuit = it.getString(it.getColumnIndexOrThrow("predicted_suit")) ?: "",
+                        actualRank = it.getString(it.getColumnIndexOrThrow("actual_rank")) ?: "",
+                        actualSuit = it.getString(it.getColumnIndexOrThrow("actual_suit")) ?: "",
+                        createdAt = it.getLong(it.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+
+        return results
+    }
+}
