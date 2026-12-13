@@ -105,6 +105,7 @@ object FloatingDashboard {
             textSize = 14f
             setPadding(0, 0, 0, 0)
             minWidth = dp(appContext, 38)
+
             setOnClickListener {
                 toggleCollapsed()
             }
@@ -114,6 +115,7 @@ object FloatingDashboard {
             title,
             LinearLayout.LayoutParams(0, -2, 1f)
         )
+
         header.addView(collapseButton)
 
         contentLayout = LinearLayout(appContext).apply {
@@ -138,6 +140,7 @@ object FloatingDashboard {
         val readButton = Button(appContext).apply {
             text = "READ NOW"
             textSize = 11f
+
             setOnClickListener {
                 readCardHistory(appContext, false)
             }
@@ -146,6 +149,7 @@ object FloatingDashboard {
         val closeButton = Button(appContext).apply {
             text = "CLOSE"
             textSize = 11f
+
             setOnClickListener {
                 hide()
             }
@@ -178,6 +182,7 @@ object FloatingDashboard {
         }
 
         header.setOnTouchListener(object : View.OnTouchListener {
+
             private var initialX = 0
             private var initialY = 0
             private var initialTouchX = 0f
@@ -187,7 +192,9 @@ object FloatingDashboard {
                 view: View,
                 event: MotionEvent
             ): Boolean {
+
                 when (event.action) {
+
                     MotionEvent.ACTION_DOWN -> {
                         initialX = params.x
                         initialY = params.y
@@ -207,6 +214,7 @@ object FloatingDashboard {
                             windowManager?.updateViewLayout(panel, params)
                         } catch (_: Exception) {
                         }
+
                         return true
                     }
 
@@ -226,7 +234,6 @@ object FloatingDashboard {
 
         } catch (e: Exception) {
             floatingView = null
-            statusText?.text = "Dashboard display failed"
         }
     }
 
@@ -271,7 +278,8 @@ object FloatingDashboard {
 
         if (left + cropWidth > screenCopy.width ||
             top + cropHeight > screenCopy.height ||
-            cropWidth <= 0 || cropHeight <= 0
+            cropWidth <= 0 ||
+            cropHeight <= 0
         ) {
             screenCopy.recycle()
             return
@@ -297,8 +305,11 @@ object FloatingDashboard {
 
             cropped.recycle()
             scaled
+
         } catch (_: Exception) {
-            if (!screenCopy.isRecycled) screenCopy.recycle()
+            if (!screenCopy.isRecycled) {
+                screenCopy.recycle()
+            }
             return
         }
 
@@ -311,144 +322,184 @@ object FloatingDashboard {
 
         TextRecognitionHelper.recognizeText(
             enhanced,
+
             onSuccess = { text ->
 
-                val parsed = CardHistoryParser.parse(text)
-                val normalized = text
-                    .trim()
-                    .replace(Regex("\\s+"), " ")
-                    .uppercase(Locale.ROOT)
+                try {
+                    val parsed = CardHistoryParser.parse(text)
 
-                val key = sha256(normalized)
+                    val normalized = text
+                        .trim()
+                        .replace(Regex("\\s+"), " ")
+                        .uppercase(Locale.ROOT)
 
-                var saved = false
-                var duplicate = false
-                var saveError = false
+                    val key = sha256(normalized)
 
-                if (normalized.isNotBlank() &&
-                    normalized != lastObservationKey
-                ) {
-                    try {
+                    var saved = false
+                    var duplicate = false
+                    var saveError = false
+
+                    if (normalized.isNotBlank() &&
+                        normalized != lastObservationKey
+                    ) {
+                        try {
+                            val database = PredictionDatabase(context)
+
+                            val saveResult = try {
+                                database.saveObservation(
+                                    observationKey = key,
+                                    rawText = text,
+                                    ranks = parsed.ranks,
+                                    percentages = parsed.percentages
+                                )
+                            } finally {
+                                database.close()
+                            }
+
+                            when {
+                                saveResult > 0 -> {
+                                    saved = true
+                                    lastObservationKey = normalized
+                                }
+
+                                saveResult == -2L -> {
+                                    duplicate = true
+                                    lastObservationKey = normalized
+                                }
+
+                                else -> {
+                                    saveError = true
+                                }
+                            }
+
+                        } catch (_: Exception) {
+                            saveError = true
+                        }
+
+                    } else if (normalized.isNotBlank()) {
+                        duplicate = true
+                    }
+
+                    val prediction = try {
                         val database = PredictionDatabase(context)
 
-                        val saveResult = try {
-                            database.saveObservation(
-                                observationKey = key,
-                                rawText = text,
-                                ranks = parsed.ranks,
-                                percentages = parsed.percentages
+                        try {
+                            PredictionEngine.predict(
+                                database.getAllPredictions()
                             )
                         } finally {
                             database.close()
                         }
 
-                        when {
-                            saveResult > 0 -> {
-                                saved = true
-                                lastObservationKey = normalized
-                            }
-
-                            saveResult == -2L -> {
-                                duplicate = true
-                                lastObservationKey = normalized
-                            }
-
-                            else -> saveError = true
-                        }
                     } catch (_: Exception) {
-                        saveError = true
-                    }
-                } else if (normalized.isNotBlank()) {
-                    duplicate = true
-                }
-
-                val prediction = try {
-                    val database = PredictionDatabase(context)
-                    try {
-                        PredictionEngine.predict(
-                            database.getAllPredictions()
-                        )
-                    } finally {
-                        database.close()
-                    }
-                } catch (_: Exception) {
-                    null
-                }
-
-                Handler(Looper.getMainLooper()).post {
-
-                    statusText?.apply {
-                        text = when {
-                            saveError -> "OCR OK - Save failed"
-                            saved -> "OCR OK - New history saved"
-                            duplicate -> "OCR OK - No new history"
-                            else -> "OCR completed"
-                        }
-                        setTextColor(
-                            if (saveError) Color.RED else Color.GREEN
-                        )
+                        null
                     }
 
-                    resultText?.text = buildString {
+                    Handler(Looper.getMainLooper()).post {
 
-                        append("PREDICTION\n")
+                        statusText?.apply {
+                            this.text = when {
+                                saveError ->
+                                    "OCR OK - Save failed"
 
-                        if (prediction == null) {
-                            append("Database analysis failed\n")
-                        } else if (!prediction.ready) {
-                            append(prediction.message)
-                            append("\n")
-                        } else {
-                            append("Rank: ${prediction.predictedRank}\n")
-                            append("Suit: ${prediction.predictedSuit}\n")
-                            append(
-                                "Rank frequency: ${
-                                    "%.1f".format(
-                                        Locale.US,
-                                        prediction.rankFrequency
-                                    )
-                                }%\n"
-                            )
-                            append(
-                                "Suit frequency: ${
-                                    "%.1f".format(
-                                        Locale.US,
-                                        prediction.suitFrequency
-                                    )
-                                }%\n"
-                            )
-                            append("Verified: ${prediction.sampleCount}\n")
-                        }
+                                saved ->
+                                    "OCR OK - New history saved"
 
-                        append("\nOCR RANKS\n")
-                        append(
-                            parsed.ranks.joinToString(" ")
-                                .ifBlank { "None" }
-                        )
+                                duplicate ->
+                                    "OCR OK - No new history"
 
-                        append("\n\nPERCENTAGES\n")
-                        append(
-                            parsed.percentages.joinToString(" ")
-                                .ifBlank { "None" }
-                        )
-
-                        append("\n\nOBSERVATION\n")
-                        append(
-                            when {
-                                saveError -> "Could not save"
-                                saved -> "New OCR snapshot saved"
-                                duplicate -> "Same snapshot"
-                                else -> "No readable history"
+                                else ->
+                                    "OCR completed"
                             }
-                        )
 
-                        append("\n\nHistorical frequency is not a guarantee.")
+                            setTextColor(
+                                if (saveError) Color.RED else Color.GREEN
+                            )
+                        }
+
+                        resultText?.text = buildString {
+
+                            append("PREDICTION\n")
+
+                            if (prediction == null) {
+                                append("Database analysis failed\n")
+
+                            } else if (!prediction.ready) {
+                                append(prediction.message)
+                                append("\n")
+
+                            } else {
+                                append("Rank: ${prediction.predictedRank}\n")
+                                append("Suit: ${prediction.predictedSuit}\n")
+
+                                append(
+                                    "Rank frequency: ${
+                                        "%.1f".format(
+                                            Locale.US,
+                                            prediction.rankFrequency
+                                        )
+                                    }%\n"
+                                )
+
+                                append(
+                                    "Suit frequency: ${
+                                        "%.1f".format(
+                                            Locale.US,
+                                            prediction.suitFrequency
+                                        )
+                                    }%\n"
+                                )
+
+                                append(
+                                    "Verified: ${prediction.sampleCount}\n"
+                                )
+                            }
+
+                            append("\nOCR RANKS\n")
+
+                            append(
+                                parsed.ranks.joinToString(" ")
+                                    .ifBlank { "None" }
+                            )
+
+                            append("\n\nPERCENTAGES\n")
+
+                            append(
+                                parsed.percentages.joinToString(" ")
+                                    .ifBlank { "None" }
+                            )
+
+                            append("\n\nOBSERVATION\n")
+
+                            append(
+                                when {
+                                    saveError -> "Could not save"
+                                    saved -> "New OCR snapshot saved"
+                                    duplicate -> "Same snapshot"
+                                    else -> "No readable history"
+                                }
+                            )
+
+                            append(
+                                "\n\nHistorical frequency is not a guarantee."
+                            )
+                        }
                     }
-                }
 
-                enhanced.recycle()
-                isReading = false
+                } catch (e: Exception) {
+                    Handler(Looper.getMainLooper()).post {
+                        statusText?.text = "Processing failed"
+                        statusText?.setTextColor(Color.RED)
+                    }
+
+                } finally {
+                    if (!enhanced.isRecycled) {
+                        enhanced.recycle()
+                    }
+                    isReading = false
+                }
             },
+
             onFailure = { error ->
 
                 Handler(Looper.getMainLooper()).post {
@@ -459,7 +510,10 @@ object FloatingDashboard {
                     }
                 }
 
-                enhanced.recycle()
+                if (!enhanced.isRecycled) {
+                    enhanced.recycle()
+                }
+
                 isReading = false
             }
         )
@@ -496,10 +550,12 @@ object FloatingDashboard {
         lastObservationKey = ""
     }
 
-    private fun dp(context: Context, value: Int): Int {
+    private fun dp(
+        context: Context,
+        value: Int
+    ): Int {
         return (
             value * context.resources.displayMetrics.density
         ).toInt()
     }
 }
-
