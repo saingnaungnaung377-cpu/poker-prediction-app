@@ -4,35 +4,29 @@ data class CardHistoryResult(
     val ranks: List<String>,
     val percentages: List<String>,
     val cardCount: Int,
-    val isBettingOpen: Boolean = true
+    val isBettingOpen: Boolean = true,
+    val countdownSeconds: Int? = null
 )
 
 object CardHistoryParser {
 
     private val rankPattern =
-        Regex("(?<![A-Z0-9])(?:10|[AJQK2-9])(?![A-Z0-9])")
+        Regex("(?<![A-Z0-9])(?:J|Q|K)(?![A-Z0-9])")
 
     private val percentagePattern =
-        Regex("\\d+(?:\\.\\d+)?%")
+        Regex("\\b\\d{1,3}(?:\\.\\d+)?%")
 
-    private val validRanks = setOf("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
+    private val placeBetCountdownPattern =
+        Regex("""PLACE\s+BET\s+NOW\s*(\d{1,2})""")
+
+    private val validRanks = setOf("J", "Q", "K")
 
     private val closedKeywords = listOf(
+        "BET LOCKED",
+        "LOCKED",
         "NO MORE BETS",
         "BETTING CLOSED",
-        "CLOSED",
-        "LOCKED",
-        "STOP BETTING",
-        "လောင်းကြေးပိတ်",
-        "ပိတ်ပြီ"
-    )
-
-    private val openKeywords = listOf(
-        "PLACE YOUR BETS",
-        "BETTING OPEN",
-        "OPEN",
-        "လောင်းကြေးဖွင့်",
-        "လောင်းနိုင်ပြီ"
+        "CLOSED"
     )
 
     fun parse(ocrText: String): CardHistoryResult {
@@ -40,9 +34,13 @@ object CardHistoryParser {
         val percentages = mutableListOf<String>()
         val upperAll = ocrText.uppercase()
 
+        val countdownMatch = placeBetCountdownPattern.find(upperAll)
+        val countdownSec = countdownMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+
         val isOpen = when {
-            openKeywords.any { upperAll.contains(it) } -> true
             closedKeywords.any { upperAll.contains(it) } -> false
+            countdownSec != null -> countdownSec > 0
+            upperAll.contains("PLACE BET NOW") -> true
             else -> true
         }
 
@@ -50,17 +48,24 @@ object CardHistoryParser {
             val cleanLine = line.trim().uppercase()
             if (cleanLine.isEmpty()) continue
             if (cleanLine.contains("ID:")) continue
+            if (cleanLine.contains("MIN BET") || cleanLine.contains("MAX")) continue
 
-            percentagePattern.findAll(cleanLine).forEach {
-                percentages.add(it.value)
+            percentagePattern.findAll(cleanLine).forEach { match ->
+                val pctStr = match.value
+                val numVal = pctStr.removeSuffix("%").toDoubleOrNull()
+                if (numVal != null && numVal in 0.0..100.0) {
+                    percentages.add(pctStr)
+                }
             }
 
-            val rankText = cleanLine
+            // "PLACE BET NOW 15" ထဲက "N" ကို rank အဖြစ် မမှားစေရန် ဖယ်ရှားခြင်း
+            val withoutCountdown = cleanLine.replace(placeBetCountdownPattern, " ")
+            val rankText = withoutCountdown
                 .replace(percentagePattern, " ")
-                .replace(Regex("[^A-Z0-9]"), " ")
+                .replace(Regex("[^A-Z]"), " ")
 
-            rankPattern.findAll(rankText).forEach {
-                val rank = it.value
+            rankPattern.findAll(rankText).forEach { match ->
+                val rank = match.value
                 if (rank in validRanks) {
                     ranks.add(rank)
                 }
@@ -71,7 +76,8 @@ object CardHistoryParser {
             ranks = ranks,
             percentages = percentages,
             cardCount = ranks.size,
-            isBettingOpen = isOpen
+            isBettingOpen = isOpen,
+            countdownSeconds = countdownSec
         )
     }
 }
