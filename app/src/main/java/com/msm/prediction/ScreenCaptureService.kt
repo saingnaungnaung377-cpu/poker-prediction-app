@@ -37,7 +37,8 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 650L
+        private const val FRAME_INTERVAL_MS = 900L
+        private const val RECOGNIZE_TIMEOUT_MS = 3500L
     }
 
     private var projection: MediaProjection? = null
@@ -47,11 +48,15 @@ class ScreenCaptureService : Service() {
     private var captureHandler: Handler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var database: PredictionDatabase? = null
+
     @Volatile
     private var isRecognizing = false
+    private var recognizeStartTime = 0L
 
     private val accumulatedRanks = mutableListOf<String>()
-    private var lastIsBettingOpen = true
+    private var lastSavedSignature: String? = null
+    private var roundCounter = 1
 
     private var stopping = false
     private var lastFrameTime = 0L
@@ -61,6 +66,10 @@ class ScreenCaptureService : Service() {
         flags: Int,
         startId: Int
     ): Int {
+
+        if (database == null) {
+            database = PredictionDatabase(applicationContext)
+        }
 
         when (intent?.action) {
 
@@ -73,12 +82,12 @@ class ScreenCaptureService : Service() {
 
             ACTION_START -> {
                 if (projection != null) {
-                    showDashboardIfAllowed()
+                    showDashboardIfAllowed("Q❤")
                     return START_NOT_STICKY
                 }
 
                 startForegroundWithMediaProjection()
-                showDashboardIfAllowed()
+                showDashboardIfAllowed("Q❤")
 
                 val resultCode = intent.getIntExtra(
                     EXTRA_RESULT_CODE,
@@ -128,18 +137,10 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun showDashboardIfAllowed() {
+    private fun showDashboardIfAllowed(prediction: String) {
         mainHandler.post {
-            if (FloatingDashboard.hasPermission(applicationContext)) {
-                val initial = PredictionEngine.predictNextCard(
-                    CardHistoryResult(
-                        ranks = accumulatedRanks,
-                        percentages = emptyList(),
-                        cardCount = accumulatedRanks.size,
-                        isBettingOpen = lastIsBettingOpen
-                    )
-                )
-                FloatingDashboard.show(applicationContext, initial)
+            if (!stopping && FloatingDashboard.hasPermission(applicationContext)) {
+                FloatingDashboard.show(applicationContext, prediction)
             }
         }
     }
@@ -277,8 +278,14 @@ class ScreenCaptureService : Service() {
     }
 
     private fun runOcrPrediction(bitmap: Bitmap) {
-        if (isRecognizing || stopping || bitmap.isRecycled) return
+        val now = SystemClock.elapsedRealtime()
+        if (isRecognizing && (now - recognizeStartTime) < RECOGNIZE_TIMEOUT_MS) {
+            return
+        }
+        if (stopping || bitmap.isRecycled) return
+
         isRecognizing = true
+        recognizeStartTime = now
 
         TextRecognitionHelper.recognizeText(
             bitmap = bitmap,
@@ -291,27 +298,60 @@ class ScreenCaptureService : Service() {
                     accumulatedRanks.clear()
                     accumulatedRanks.addAll(parsed.ranks)
                 }
-                lastIsBettingOpen = parsed.isBettingOpen
+
+                // Countdown / status မဖတ်မိရင်လည်း ခန့်မှန်းကတ်တစ်ခု ဆက်ပြနိုင်ရန် fallback ထားခြင်း
+                val effectiveBetOpen = if (parsed.countdownSeconds != null) {
+                    parsed.countdownSeconds > 0
+                } else {
+                    true
+                }
 
                 val combinedResult = CardHistoryResult(
                     ranks = accumulatedRanks.toList(),
                     percentages = parsed.percentages,
                     cardCount = accumulatedRanks.size,
-                    isBettingOpen = parsed.isBettingOpen,
+                    isBettingOpen = effectiveBetOpen,
                     countdownSeconds = parsed.countdownSeconds
                 )
 
-                val singlePrediction = PredictionEngine.predictNextCard(combinedResult)
-                mainHandler.post {
-                    if (!stopping && FloatingDashboard.hasPermission(applicationContext)) {
-                        FloatingDashboard.show(applicationContext, singlePrediction)
-                    }
+                val historyPrediction = PredictionEngine.predictHistory(combinedResult)
+                val singleCard = if (historyPrediction.predictedCard == "--") {
+                    "${historyPrediction.predictedRank}❤"
+                } else {
+                    historyPrediction.predictedCard
                 }
+
+                recordHistoryIfNew(
+                    ranks = accumulatedRanks,
+                    predictedCard = singleCard
+                )
+
+                showDashboardIfAllowed(singleCard)
             },
             onFailure = {
                 isRecognizing = false
             }
         )
+    }
+
+    private fun recordHistoryIfNew(
+        ranks: List<String>,
+        predictedCard: String
+    ) {
+        if (ranks.isEmpty()) return
+
+        val signature = "${ranks.joinToString(",")}|$predictedCard"
+        if (signature == lastSavedSignature) return
+        lastSavedSignature = signature
+
+        val rank = predictedCard.firstOrNull()?.toString() ?: "Q"
+        val suit = predictedCard.drop(1).ifEmpty { "❤" }
+        val roundId = "R-${System.currentTimeMillis() / 1000}-${roundCounter++}"
+
+        try {
+            database?.savePrediction(roundId, rank, suit)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotification(): Notification {
@@ -403,10 +443,16 @@ class ScreenCaptureService : Service() {
 
         lastFrameTime = 0L
         isRecognizing = false
+        recognizeStartTime = 0L
     }
 
     override fun onDestroy() {
         stopCapture()
+        try {
+            database?.close()
+        } catch (_: Exception) {
+        }
+        database = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
