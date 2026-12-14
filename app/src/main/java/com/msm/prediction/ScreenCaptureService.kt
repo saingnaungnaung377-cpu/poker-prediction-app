@@ -37,8 +37,8 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 900L
-        private const val RECOGNIZE_TIMEOUT_MS = 3500L
+        private const val FRAME_INTERVAL_MS = 1000L
+        private const val RECOGNIZE_TIMEOUT_MS = 4000L
     }
 
     private var projection: MediaProjection? = null
@@ -54,8 +54,10 @@ class ScreenCaptureService : Service() {
     private var isRecognizing = false
     private var recognizeStartTime = 0L
 
-    private val accumulatedRanks = mutableListOf<String>()
-    private var lastSavedSignature: String? = null
+    private val gameHistoryRanks = mutableListOf<String>()
+    private var activeRoundKey: String? = null
+    private var lockedRoundPrediction: String? = null
+    private var lastRecordedRoundKey: String? = null
     private var roundCounter = 1
 
     private var stopping = false
@@ -82,7 +84,7 @@ class ScreenCaptureService : Service() {
 
             ACTION_START -> {
                 if (projection != null) {
-                    showDashboardIfAllowed("Q❤")
+                    showDashboardIfAllowed(lockedRoundPrediction ?: "Q❤")
                     return START_NOT_STICKY
                 }
 
@@ -294,39 +296,60 @@ class ScreenCaptureService : Service() {
                 if (stopping) return@recognizeText
 
                 val parsed = CardHistoryParser.parse(text)
+
+                // တကယ့် game စာမျက်နှာ မဟုတ်ရင် လျှောက်မမှတ်ဘဲ လက်ရှိ dashboard အခြေအနေအတိုင်းထားမယ်
+                if (!parsed.isPokerRouletteScreen) {
+                    return@recognizeText
+                }
+
                 if (parsed.ranks.isNotEmpty()) {
-                    accumulatedRanks.clear()
-                    accumulatedRanks.addAll(parsed.ranks)
+                    gameHistoryRanks.clear()
+                    gameHistoryRanks.addAll(parsed.ranks)
                 }
 
-                // Countdown / status မဖတ်မိရင်လည်း ခန့်မှန်းကတ်တစ်ခု ဆက်ပြနိုင်ရန် fallback ထားခြင်း
-                val effectiveBetOpen = if (parsed.countdownSeconds != null) {
-                    parsed.countdownSeconds > 0
-                } else {
-                    true
+                val currentRoundKey = parsed.roundKey.ifEmpty {
+                    "HIST:${gameHistoryRanks.takeLast(12).joinToString("-")}"
                 }
 
-                val combinedResult = CardHistoryResult(
-                    ranks = accumulatedRanks.toList(),
-                    percentages = parsed.percentages,
-                    cardCount = accumulatedRanks.size,
-                    isBettingOpen = effectiveBetOpen,
-                    countdownSeconds = parsed.countdownSeconds
-                )
-
-                val historyPrediction = PredictionEngine.predictHistory(combinedResult)
-                val singleCard = if (historyPrediction.predictedCard == "--") {
-                    "${historyPrediction.predictedRank}❤"
-                } else {
-                    historyPrediction.predictedCard
+                // Round အသစ်စလာရင် ယခင် round lock ကို ဖြည်ပြီး ခန့်မှန်းချက် အသစ်တစ်ခု တွက်မယ်
+                if (currentRoundKey.isNotEmpty() && currentRoundKey != activeRoundKey) {
+                    activeRoundKey = currentRoundKey
+                    lockedRoundPrediction = null
                 }
 
-                recordHistoryIfNew(
-                    ranks = accumulatedRanks,
-                    predictedCard = singleCard
-                )
+                if (!parsed.isBettingOpen) {
+                    showDashboardIfAllowed("--")
+                    return@recognizeText
+                }
 
-                showDashboardIfAllowed(singleCard)
+                // လောင်းကြေးမပိတ်ခင် ဒီ round အတွက် တစ်ခါပဲ တွက်ပြီး lock လုပ်ထားမယ်
+                val predictionForRound = lockedRoundPrediction ?: run {
+                    val resultForEngine = CardHistoryResult(
+                        ranks = gameHistoryRanks.toList(),
+                        percentages = parsed.percentages,
+                        cardCount = gameHistoryRanks.size,
+                        isBettingOpen = true,
+                        countdownSeconds = parsed.countdownSeconds,
+                        isPokerRouletteScreen = true,
+                        roundKey = currentRoundKey
+                    )
+
+                    val engineOutput = PredictionEngine.predictHistory(resultForEngine)
+                    val singleCard = if (engineOutput.predictedCard == "--") {
+                        "${engineOutput.predictedRank}❤"
+                    } else {
+                        engineOutput.predictedCard
+                    }
+
+                    lockedRoundPrediction = singleCard
+                    recordRoundHistoryOnce(
+                        roundKey = currentRoundKey,
+                        predictedCard = singleCard
+                    )
+                    singleCard
+                }
+
+                showDashboardIfAllowed(predictionForRound)
             },
             onFailure = {
                 isRecognizing = false
@@ -334,19 +357,17 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    private fun recordHistoryIfNew(
-        ranks: List<String>,
+    private fun recordRoundHistoryOnce(
+        roundKey: String,
         predictedCard: String
     ) {
-        if (ranks.isEmpty()) return
-
-        val signature = "${ranks.joinToString(",")}|$predictedCard"
-        if (signature == lastSavedSignature) return
-        lastSavedSignature = signature
+        if (roundKey.isEmpty() || gameHistoryRanks.isEmpty()) return
+        if (roundKey == lastRecordedRoundKey) return
+        lastRecordedRoundKey = roundKey
 
         val rank = predictedCard.firstOrNull()?.toString() ?: "Q"
         val suit = predictedCard.drop(1).ifEmpty { "❤" }
-        val roundId = "R-${System.currentTimeMillis() / 1000}-${roundCounter++}"
+        val roundId = "PR-${roundCounter++}-${gameHistoryRanks.size}"
 
         try {
             database?.savePrediction(roundId, rank, suit)
@@ -444,6 +465,8 @@ class ScreenCaptureService : Service() {
         lastFrameTime = 0L
         isRecognizing = false
         recognizeStartTime = 0L
+        activeRoundKey = null
+        lockedRoundPrediction = null
     }
 
     override fun onDestroy() {
