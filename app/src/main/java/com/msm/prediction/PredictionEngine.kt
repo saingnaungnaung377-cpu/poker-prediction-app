@@ -1,5 +1,12 @@
 package com.msm.prediction
 
+data class HistoryPredictionResult(
+    val ready: Boolean,
+    val predictedRank: String,
+    val sampleCount: Int,
+    val predictedCard: String
+)
+
 object PredictionEngine {
 
     private val pokerRanks = listOf("K", "Q", "J")
@@ -8,26 +15,24 @@ object PredictionEngine {
     fun predictHistory(
         history: List<String>,
         isBettingOpen: Boolean = true
-    ): String {
-        if (!isBettingOpen) return "--"
-
-        val parsedRanks = history
+    ): HistoryPredictionResult {
+        val cleanedRanks = history
             .map { it.trim().uppercase() }
             .flatMap { item ->
                 pokerRanks.filter { rank -> item.contains(rank) }
             }
 
-        return predictFromRanksAndPercentages(
-            ranks = parsedRanks,
+        return buildResult(
+            ranks = cleanedRanks,
             percentages = emptyList(),
-            isBettingOpen = true
+            isBettingOpen = isBettingOpen
         )
     }
 
     fun predictHistory(
         historyResult: CardHistoryResult
-    ): String {
-        return predictFromRanksAndPercentages(
+    ): HistoryPredictionResult {
+        return buildResult(
             ranks = historyResult.ranks,
             percentages = historyResult.percentages,
             isBettingOpen = historyResult.isBettingOpen
@@ -37,28 +42,38 @@ object PredictionEngine {
     fun predictNextCard(
         historyResult: CardHistoryResult
     ): String {
-        return predictFromRanksAndPercentages(
-            ranks = historyResult.ranks,
-            percentages = historyResult.percentages,
-            isBettingOpen = historyResult.isBettingOpen
-        )
+        val result = predictHistory(historyResult)
+        return result.predictedCard
     }
 
-    private fun predictFromRanksAndPercentages(
+    private fun buildResult(
         ranks: List<String>,
         percentages: List<String>,
         isBettingOpen: Boolean
-    ): String {
-        if (!isBettingOpen) {
-            return "--"
-        }
-
+    ): HistoryPredictionResult {
         val filteredRanks = ranks
             .map { it.uppercase() }
             .filter { it in pokerRanks }
 
+        val sampleCount = filteredRanks.size
+        val isReady = sampleCount >= 1
+
+        if (!isBettingOpen) {
+            return HistoryPredictionResult(
+                ready = isReady,
+                predictedRank = filteredRanks.lastOrNull() ?: "Q",
+                sampleCount = sampleCount,
+                predictedCard = "--"
+            )
+        }
+
         if (filteredRanks.isEmpty()) {
-            return "Q❤"
+            return HistoryPredictionResult(
+                ready = false,
+                predictedRank = "Q",
+                sampleCount = 0,
+                predictedCard = "Q❤"
+            )
         }
 
         val counts = pokerRanks.associateWith { 0 }.toMutableMap()
@@ -78,13 +93,19 @@ object PredictionEngine {
             ?.toDoubleOrNull()
 
         val suitSeed = if (firstPct != null) {
-            (firstPct * 10).toInt() + filteredRanks.size
+            (firstPct * 10).toInt() + sampleCount
         } else {
-            filteredRanks.size + (counts[chosenRank] ?: 0)
+            sampleCount + (counts[chosenRank] ?: 0)
         }
 
         val safeIndex = ((suitSeed % suits.size) + suits.size) % suits.size
         val chosenSuit = suits[safeIndex]
-        return "$chosenRank$chosenSuit"
+
+        return HistoryPredictionResult(
+            ready = isReady,
+            predictedRank = chosenRank,
+            sampleCount = sampleCount,
+            predictedCard = "$chosenRank$chosenSuit"
+        )
     }
 }
