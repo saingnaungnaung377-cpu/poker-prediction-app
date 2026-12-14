@@ -1,458 +1,135 @@
-
 package com.msm.prediction
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
-import java.security.MessageDigest
-import java.util.Locale
 
 object FloatingDashboard {
 
-    private var floatingView: View? = null
     private var windowManager: WindowManager? = null
-    private var resultText: TextView? = null
-    private var statusText: TextView? = null
-    private var contentLayout: LinearLayout? = null
-    private var collapseButton: Button? = null
-
-    private val handler = Handler(Looper.getMainLooper())
-
-    @Volatile
-    private var isReading = false
-
-    private var isCollapsed = false
-    private var lastObservationKey = ""
-
-    private const val OCR_INTERVAL = 2500L
-
-    private val autoReadTask = object : Runnable {
-        override fun run() {
-            val view = floatingView ?: return
-
-            if (ScreenCaptureService.latestBitmap != null) {
-                readCardHistory(view.context, true)
-            }
-
-            handler.postDelayed(this, OCR_INTERVAL)
-        }
-    }
+    private var predictionView: TextView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var currentPrediction: String = "Q❤"
 
     fun hasPermission(context: Context): Boolean {
-        return Build.VERSION.SDK_INT < 23 ||
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
     }
 
-    fun requestPermission(activity: Activity) {
-        if (hasPermission(activity)) {
-            show(activity)
+    fun requestPermission(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    fun show(context: Context, prediction: String = currentPrediction) {
+        currentPrediction = prediction.trim().ifEmpty { "Q❤" }
+
+        if (predictionView != null) {
+            updatePrediction(currentPrediction)
             return
         }
 
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${activity.packageName}")
-        )
-        activity.startActivity(intent)
-    }
+        val wm = context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = wm
 
-    fun show(context: Context) {
-        if (!hasPermission(context)) return
-        if (floatingView != null) return
-
-        val appContext = context.applicationContext
-
-        windowManager = appContext.getSystemService(
-            Context.WINDOW_SERVICE
-        ) as WindowManager
-
-        val panel = LinearLayout(appContext).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(8, 6, 8, 6)
-            setBackgroundColor(Color.rgb(25, 35, 55))
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
         }
-
-        val header = LinearLayout(appContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val title = TextView(appContext).apply {
-            text = "MSM PREDICTION"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            setPadding(4, 5, 4, 5)
-        }
-
-        collapseButton = Button(appContext).apply {
-            text = "−"
-            textSize = 14f
-            minWidth = dp(appContext, 38)
-            setPadding(0, 0, 0, 0)
-            setOnClickListener { toggleCollapsed() }
-        }
-
-        header.addView(
-            title,
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-        header.addView(collapseButton)
-
-        contentLayout = LinearLayout(appContext).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        statusText = TextView(appContext).apply {
-            text = "Auto OCR starting..."
-            textSize = 10f
-            setTextColor(Color.GREEN)
-            setPadding(4, 4, 4, 4)
-        }
-
-        resultText = TextView(appContext).apply {
-            text = "Waiting for card history..."
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            maxLines = 16
-            setPadding(4, 4, 4, 4)
-        }
-
-        val readButton = Button(appContext).apply {
-            text = "READ NOW"
-            textSize = 11f
-            setOnClickListener {
-                readCardHistory(appContext, false)
-            }
-        }
-
-        val closeButton = Button(appContext).apply {
-            text = "CLOSE"
-            textSize = 11f
-            setOnClickListener { hide() }
-        }
-
-        contentLayout?.addView(statusText)
-        contentLayout?.addView(readButton)
-        contentLayout?.addView(resultText)
-        contentLayout?.addView(closeButton)
-
-        panel.addView(header)
-        panel.addView(contentLayout)
 
         val params = WindowManager.LayoutParams(
-            dp(appContext, 220),
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(appContext, 8)
-            y = dp(appContext, 100)
+            gravity = Gravity.TOP or Gravity.START
+            x = 40
+            y = 180
         }
 
-        header.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
+        val tv = TextView(context.applicationContext).apply {
+            text = currentPrediction
+            textSize = 24f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#CC141824"))
+            setPadding(36, 18, 36, 18)
+        }
 
-            override fun onTouch(
-                view: View,
-                event: MotionEvent
-            ): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        return true
-                    }
+        var initialX = 0
+        var initialY = 0
+        var touchX = 0f
+        var touchY = 0f
 
-                    MotionEvent.ACTION_MOVE -> {
-                        params.x = initialX +
-                            (initialTouchX - event.rawX).toInt()
-                        params.y = initialY +
-                            (event.rawY - initialTouchY).toInt()
-
-                        try {
-                            windowManager?.updateViewLayout(panel, params)
-                        } catch (_: Exception) {
-                        }
-                        return true
-                    }
-
-                    MotionEvent.ACTION_UP -> return true
+        tv.setOnTouchListener { v: View, event: MotionEvent ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    true
                 }
-                return false
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = initialX + (event.rawX - touchX).toInt()
+                    params.y = initialY + (event.rawY - touchY).toInt()
+                    wm.updateViewLayout(v, params)
+                    true
+                }
+                else -> false
             }
-        })
-
-        try {
-            windowManager?.addView(panel, params)
-            floatingView = panel
-            handler.removeCallbacks(autoReadTask)
-            handler.postDelayed(autoReadTask, 1000L)
-        } catch (_: Exception) {
-            floatingView = null
         }
+
+        predictionView = tv
+        layoutParams = params
+        wm.addView(tv, params)
     }
 
-    private fun toggleCollapsed() {
-        isCollapsed = !isCollapsed
-        contentLayout?.visibility =
-            if (isCollapsed) View.GONE else View.VISIBLE
-        collapseButton?.text =
-            if (isCollapsed) "+" else "−"
-    }
-
-    private fun readCardHistory(
-        context: Context,
-        automatic: Boolean
-    ) {
-        if (isReading) return
-
-        val original = ScreenCaptureService.latestBitmap
-
-        if (original == null || original.isRecycled) {
-            if (!automatic) {
-                statusText?.text = "No captured screen found"
-                statusText?.setTextColor(Color.RED)
-            }
-            return
-        }
-
-        val screenCopy = try {
-            original.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: Exception) {
-            null
-        } ?: return
-
-        val left = (screenCopy.width * 0.17f).toInt()
-        val top = (screenCopy.height * 0.10f).toInt()
-        val cropWidth = (screenCopy.width * 0.66f).toInt()
-        val cropHeight = (screenCopy.height * 0.12f).toInt()
-
-        if (
-            left + cropWidth > screenCopy.width ||
-            top + cropHeight > screenCopy.height ||
-            cropWidth <= 0 || cropHeight <= 0
-        ) {
-            screenCopy.recycle()
-            return
-        }
-
-        val enhanced = try {
-            val cropped = Bitmap.createBitmap(
-                screenCopy, left, top, cropWidth, cropHeight
-            )
-            screenCopy.recycle()
-
-            val scaled = Bitmap.createScaledBitmap(
-                cropped,
-                cropped.width * 3,
-                cropped.height * 3,
-                true
-            )
-            cropped.recycle()
-            scaled
-        } catch (_: Exception) {
-            if (!screenCopy.isRecycled) screenCopy.recycle()
-            return
-        }
-
-        isReading = true
-
-        if (!automatic) {
-            statusText?.text = "Reading history..."
-            statusText?.setTextColor(Color.YELLOW)
-        }
-
-        TextRecognitionHelper.recognizeText(
-            enhanced,
-            onSuccess = { text ->
-                try {
-                    val parsed = CardHistoryParser.parse(text)
-
-                    val normalized = text.trim()
-                        .replace(Regex("\\s+"), " ")
-                        .uppercase(Locale.ROOT)
-
-                    val key = sha256(normalized)
-
-                    val database = PredictionDatabase(context)
-
-                    val saveResult: Long
-                    val update: HistoryUpdateResult
-
-                    try {
-                        saveResult = if (normalized.isNotBlank()) {
-                            database.saveObservation(
-                                key,
-                                text,
-                                parsed.ranks,
-                                parsed.percentages
-                            )
-                        } else {
-                            -1L
-                        }
-
-                        update = database.processHistorySnapshot(
-                            parsed.ranks
-                        )
-                    } finally {
-                        database.close()
-                    }
-
-                    Handler(Looper.getMainLooper()).post {
-                        statusText?.apply {
-                            this.text = when {
-                                saveResult == -1L ->
-                                    "OCR completed - no readable text"
-                                saveResult == -2L ->
-                                    "OCR OK - Snapshot unchanged"
-                                else ->
-                                    "OCR OK - History checked"
-                            }
-                            setTextColor(
-                                if (saveResult == -1L) {
-                                    Color.YELLOW
-                                } else {
-                                    Color.GREEN
-                                }
-                            )
-                        }
-
-                        resultText?.text = buildString {
-                            append("NEXT RANK PREDICTION\n")
-
-                            if (update.predictedRank.isBlank()) {
-                                append("Collecting more history\n")
-                            } else {
-                                append("Predicted: ${update.predictedRank}\n")
-                                append("Based on: ${update.sampleCount} samples\n")
-                            }
-
-                            append("\nHISTORY\n")
-                            append("Total cards: ${update.totalCards}\n")
-                            append("New cards: ${update.newCardsAdded}\n")
-                            append(update.message)
-
-                            append("\n\nACCURACY\n")
-                            append(
-                                "${update.correctPredictions} / " +
-                                    "${update.evaluatedPredictions}"
-                            )
-
-                            if (update.evaluatedPredictions > 0) {
-                                val accuracy =
-                                    update.correctPredictions.toDouble() /
-                                    update.evaluatedPredictions * 100.0
-
-                                append(
-                                    " (${String.format(Locale.US, "%.1f", accuracy)}%)"
-                                )
-                            }
-
-                            append("\n\nOCR RANKS\n")
-                            append(
-                                parsed.ranks.joinToString(" ")
-                                    .ifBlank { "None" }
-                            )
-
-                            append("\n\nPERCENTAGES\n")
-                            append(
-                                parsed.percentages.joinToString(" ")
-                                    .ifBlank { "None" }
-                            )
-
-                            append(
-                                "\n\nPrediction is statistical, not guaranteed."
-                            )
-                        }
-                    }
-                } catch (_: Exception) {
-                    Handler(Looper.getMainLooper()).post {
-                        statusText?.text = "Processing failed"
-                        statusText?.setTextColor(Color.RED)
-                    }
-                } finally {
-                    if (!enhanced.isRecycled) enhanced.recycle()
-                    isReading = false
-                }
-            },
-            onFailure = { error ->
-                Handler(Looper.getMainLooper()).post {
-                    if (!automatic) {
-                        statusText?.text =
-                            "OCR failed: ${error.message}"
-                        statusText?.setTextColor(Color.RED)
-                    }
-                }
-
-                if (!enhanced.isRecycled) enhanced.recycle()
-                isReading = false
-            }
-        )
-    }
-
-    private fun sha256(value: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-
-        return bytes.joinToString("") {
-            "%02x".format(it)
+    fun updatePrediction(singleCardPrediction: String) {
+        currentPrediction = singleCardPrediction.trim().ifEmpty { "Q❤" }
+        val tv = predictionView ?: return
+        tv.text = currentPrediction
+        if (currentPrediction.contains("❤") || currentPrediction.contains("♦")) {
+            tv.setTextColor(Color.parseColor("#FF5252"))
+        } else {
+            tv.setTextColor(Color.WHITE)
         }
     }
 
     fun hide() {
-        handler.removeCallbacks(autoReadTask)
-        isReading = false
-
-        try {
-            floatingView?.let {
-                windowManager?.removeView(it)
+        val wm = windowManager
+        val tv = predictionView
+        if (wm != null && tv != null) {
+            try {
+                wm.removeView(tv)
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
-
-        floatingView = null
-        resultText = null
-        statusText = null
-        contentLayout = null
-        collapseButton = null
-        windowManager = null
-        isCollapsed = false
-        lastObservationKey = ""
-    }
-
-    private fun dp(context: Context, value: Int): Int {
-        return (
-            value * context.resources.displayMetrics.density
-        ).toInt()
+        predictionView = null
+        layoutParams = null
     }
 }
