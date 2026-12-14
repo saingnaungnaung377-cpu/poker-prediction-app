@@ -5,7 +5,9 @@ data class CardHistoryResult(
     val percentages: List<String>,
     val cardCount: Int,
     val isBettingOpen: Boolean = true,
-    val countdownSeconds: Int? = null
+    val countdownSeconds: Int? = null,
+    val isPokerRouletteScreen: Boolean = false,
+    val roundKey: String = ""
 )
 
 object CardHistoryParser {
@@ -18,6 +20,9 @@ object CardHistoryParser {
 
     private val placeBetCountdownPattern =
         Regex("""PLACE\s+BET\s+NOW\s*(\d{1,2})""")
+
+    private val idPattern =
+        Regex("""ID\s*[:#-]?\s*([A-Z0-9_-]{3,})""")
 
     private val validRanks = setOf("J", "Q", "K")
 
@@ -34,19 +39,35 @@ object CardHistoryParser {
         val percentages = mutableListOf<String>()
         val upperAll = ocrText.uppercase()
 
+        val hasPlaceBetNow = upperAll.contains("PLACE BET NOW")
+        val hasBetLocked = closedKeywords.any { upperAll.contains(it) }
+        val hasRouletteWords = upperAll.contains("ROULETTE") ||
+            upperAll.contains("POKER") ||
+            upperAll.contains("MIN BET") ||
+            upperAll.contains("MAX")
+
         val countdownMatch = placeBetCountdownPattern.find(upperAll)
         val countdownSec = countdownMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
 
         val isOpen = when {
-            closedKeywords.any { upperAll.contains(it) } -> false
+            hasBetLocked -> false
             countdownSec != null -> countdownSec > 0
-            upperAll.contains("PLACE BET NOW") -> true
+            hasPlaceBetNow -> true
             else -> true
         }
+
+        var detectedId: String? = null
 
         for (line in ocrText.lines()) {
             val cleanLine = line.trim().uppercase()
             if (cleanLine.isEmpty()) continue
+
+            if (detectedId == null) {
+                idPattern.find(cleanLine)?.groupValues?.getOrNull(1)?.let {
+                    detectedId = it
+                }
+            }
+
             if (cleanLine.contains("ID:")) continue
             if (cleanLine.contains("MIN BET") || cleanLine.contains("MAX")) continue
 
@@ -58,7 +79,6 @@ object CardHistoryParser {
                 }
             }
 
-            // "PLACE BET NOW 15" ထဲက "N" ကို rank အဖြစ် မမှားစေရန် ဖယ်ရှားခြင်း
             val withoutCountdown = cleanLine.replace(placeBetCountdownPattern, " ")
             val rankText = withoutCountdown
                 .replace(percentagePattern, " ")
@@ -72,12 +92,25 @@ object CardHistoryParser {
             }
         }
 
+        // တကယ့် Poker Roulette game screen ဖြစ်ကြောင်း အတည်ပြုခြင်း
+        val isGameScreen = (hasPlaceBetNow || hasBetLocked || hasRouletteWords) &&
+            (ranks.size >= 2 || percentages.isNotEmpty() || countdownSec != null || hasBetLocked)
+
+        // Round တစ်ခုစာ key: round ID ရှိရင် သုံးမယ်၊ မရှိရင် current history sequence + bet cycle ကို သုံးမယ်
+        val roundKey = when {
+            !detectedId.isNullOrBlank() -> "ID:$detectedId"
+            ranks.isNotEmpty() -> "HIST:${ranks.takeLast(12).joinToString("-")}"
+            else -> ""
+        }
+
         return CardHistoryResult(
             ranks = ranks,
             percentages = percentages,
             cardCount = ranks.size,
             isBettingOpen = isOpen,
-            countdownSeconds = countdownSec
+            countdownSeconds = countdownSec,
+            isPokerRouletteScreen = isGameScreen,
+            roundKey = roundKey
         )
     }
 }
