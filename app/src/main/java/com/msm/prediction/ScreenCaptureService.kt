@@ -37,7 +37,7 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 700L
+        private const val FRAME_INTERVAL_MS = 650L
     }
 
     private var projection: MediaProjection? = null
@@ -297,7 +297,8 @@ class ScreenCaptureService : Service() {
                     ranks = accumulatedRanks.toList(),
                     percentages = parsed.percentages,
                     cardCount = accumulatedRanks.size,
-                    isBettingOpen = parsed.isBettingOpen
+                    isBettingOpen = parsed.isBettingOpen,
+                    countdownSeconds = parsed.countdownSeconds
                 )
 
                 val singlePrediction = PredictionEngine.predictNextCard(combinedResult)
