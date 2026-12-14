@@ -1,4 +1,3 @@
-
 package com.msm.prediction
 
 import android.graphics.Bitmap
