@@ -5,50 +5,86 @@ object PredictionEngine {
     private val pokerRanks = listOf("K", "Q", "J")
     private val suits = listOf("❤", "♦", "♠", "♣")
 
-    /**
-     * Poker Roulette history (K, Q, J) နှင့် percentage များကို ခွဲခြမ်းစိတ်ဖြာပြီး
-     * dashboard မှာ ပြသရမယ့် single prediction (ဥပမာ "Q❤" သို့မဟုတ် "J♦") တစ်ခုတည်းကို ထုတ်ပေးသည်။
-     */
+    fun predictHistory(
+        history: List<String>,
+        isBettingOpen: Boolean = true
+    ): String {
+        if (!isBettingOpen) return "--"
+
+        val parsedRanks = history
+            .map { it.trim().uppercase() }
+            .flatMap { item ->
+                pokerRanks.filter { rank -> item.contains(rank) }
+            }
+
+        return predictFromRanksAndPercentages(
+            ranks = parsedRanks,
+            percentages = emptyList(),
+            isBettingOpen = true
+        )
+    }
+
+    fun predictHistory(
+        historyResult: CardHistoryResult
+    ): String {
+        return predictFromRanksAndPercentages(
+            ranks = historyResult.ranks,
+            percentages = historyResult.percentages,
+            isBettingOpen = historyResult.isBettingOpen
+        )
+    }
+
     fun predictNextCard(
         historyResult: CardHistoryResult
     ): String {
-        if (!historyResult.isBettingOpen) {
+        return predictFromRanksAndPercentages(
+            ranks = historyResult.ranks,
+            percentages = historyResult.percentages,
+            isBettingOpen = historyResult.isBettingOpen
+        )
+    }
+
+    private fun predictFromRanksAndPercentages(
+        ranks: List<String>,
+        percentages: List<String>,
+        isBettingOpen: Boolean
+    ): String {
+        if (!isBettingOpen) {
             return "--"
         }
 
-        val ranks = historyResult.ranks
+        val filteredRanks = ranks
             .map { it.uppercase() }
             .filter { it in pokerRanks }
 
-        if (ranks.isEmpty()) {
+        if (filteredRanks.isEmpty()) {
             return "Q❤"
         }
 
         val counts = pokerRanks.associateWith { 0 }.toMutableMap()
-        for (r in ranks) {
+        for (r in filteredRanks) {
             counts[r] = (counts[r] ?: 0) + 1
         }
 
-        // ထွက်နှုန်းနည်းနေသော rank နှင့် နောက်ဆုံးထွက်ထားသော rank မဟုတ်ဘဲ ဦးစားပေးတွက်ချက်ခြင်း
-        val lastRank = ranks.lastOrNull()
+        val lastRank = filteredRanks.lastOrNull()
         val chosenRank = pokerRanks.minByOrNull { rank ->
             val count = counts[rank] ?: 0
             val recencyPenalty = if (rank == lastRank) 1.5 else 0.0
             count + recencyPenalty
         } ?: "Q"
 
-        // Percentage ရှိပါက decimal/integer value ဖြင့် suit ကို ရွေးချယ်ခြင်း
-        val firstPct = historyResult.percentages.firstOrNull()
+        val firstPct = percentages.firstOrNull()
             ?.removeSuffix("%")
             ?.toDoubleOrNull()
 
         val suitSeed = if (firstPct != null) {
-            (firstPct * 10).toInt() + ranks.size
+            (firstPct * 10).toInt() + filteredRanks.size
         } else {
-            ranks.size + (counts[chosenRank] ?: 0)
+            filteredRanks.size + (counts[chosenRank] ?: 0)
         }
 
-        val chosenSuit = suits[Math.floorMod(suitSeed, suits.size)]
+        val safeIndex = ((suitSeed % suits.size) + suits.size) % suits.size
+        val chosenSuit = suits[safeIndex]
         return "$chosenRank$chosenSuit"
     }
 }
