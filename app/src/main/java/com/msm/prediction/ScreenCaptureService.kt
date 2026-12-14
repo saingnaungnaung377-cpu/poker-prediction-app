@@ -37,7 +37,7 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 600L
+        private const val FRAME_INTERVAL_MS = 700L
     }
 
     private var projection: MediaProjection? = null
@@ -47,8 +47,11 @@ class ScreenCaptureService : Service() {
     private var captureHandler: Handler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var floatingDashboard: FloatingDashboard? = null
-    private val observedHistory = mutableListOf<String>()
+    @Volatile
+    private var isRecognizing = false
+
+    private val accumulatedRanks = mutableListOf<String>()
+    private var lastIsBettingOpen = true
 
     private var stopping = false
     private var lastFrameTime = 0L
@@ -127,17 +130,16 @@ class ScreenCaptureService : Service() {
 
     private fun showDashboardIfAllowed() {
         mainHandler.post {
-            try {
-                if (floatingDashboard == null) {
-                    floatingDashboard = FloatingDashboard(applicationContext)
-                }
+            if (FloatingDashboard.hasPermission(applicationContext)) {
                 val initial = PredictionEngine.predictNextCard(
-                    history = observedHistory,
-                    isBettingOpen = true
+                    CardHistoryResult(
+                        ranks = accumulatedRanks,
+                        percentages = emptyList(),
+                        cardCount = accumulatedRanks.size,
+                        isBettingOpen = lastIsBettingOpen
+                    )
                 )
-                floatingDashboard?.show(initial)
-            } catch (e: Exception) {
-                e.printStackTrace()
+                FloatingDashboard.show(applicationContext, initial)
             }
         }
     }
@@ -251,8 +253,7 @@ class ScreenCaptureService : Service() {
                         oldBitmap.recycle()
                     }
 
-                    // OCR helper ရှိပါက bitmap မှ စာသားဖတ်ပြီး history/betting status ကို update လုပ်ခြင်း
-                    processFrameForPrediction(newBitmap)
+                    runOcrPrediction(newBitmap)
 
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -275,29 +276,41 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    private fun processFrameForPrediction(bitmap: Bitmap) {
-        try {
-            // TextRecognitionHelper ရှိရင် recognizeText(bitmap) ကို ခေါ်ပြီး card history ကို စစ်ထုတ်နိုင်ပါတယ်
-            val recognizedText = TextRecognitionHelper.recognizeText(bitmap)
-            val parsedCards = CardHistoryParser.parseCards(recognizedText)
-            val isBettingOpen = CardHistoryParser.isBettingOpen(recognizedText)
+    private fun runOcrPrediction(bitmap: Bitmap) {
+        if (isRecognizing || stopping || bitmap.isRecycled) return
+        isRecognizing = true
 
-            if (parsedCards.isNotEmpty()) {
-                observedHistory.clear()
-                observedHistory.addAll(parsedCards)
+        TextRecognitionHelper.recognizeText(
+            bitmap = bitmap,
+            onSuccess = { text ->
+                isRecognizing = false
+                if (stopping) return@recognizeText
+
+                val parsed = CardHistoryParser.parse(text)
+                if (parsed.ranks.isNotEmpty()) {
+                    accumulatedRanks.clear()
+                    accumulatedRanks.addAll(parsed.ranks)
+                }
+                lastIsBettingOpen = parsed.isBettingOpen
+
+                val combinedResult = CardHistoryResult(
+                    ranks = accumulatedRanks.toList(),
+                    percentages = parsed.percentages,
+                    cardCount = accumulatedRanks.size,
+                    isBettingOpen = parsed.isBettingOpen
+                )
+
+                val singlePrediction = PredictionEngine.predictNextCard(combinedResult)
+                mainHandler.post {
+                    if (!stopping && FloatingDashboard.hasPermission(applicationContext)) {
+                        FloatingDashboard.show(applicationContext, singlePrediction)
+                    }
+                }
+            },
+            onFailure = {
+                isRecognizing = false
             }
-
-            val singlePrediction = PredictionEngine.predictNextCard(
-                history = observedHistory,
-                isBettingOpen = isBettingOpen
-            )
-
-            mainHandler.post {
-                floatingDashboard?.updatePrediction(singlePrediction)
-            }
-        } catch (_: Exception) {
-            // Helper signature မတူသေးရင်လည်း capture မရပ်အောင် ဆက်သွားစေရန်
-        }
+        )
     }
 
     private fun createNotification(): Notification {
@@ -357,8 +370,7 @@ class ScreenCaptureService : Service() {
         stopping = true
 
         mainHandler.post {
-            floatingDashboard?.hide()
-            floatingDashboard = null
+            FloatingDashboard.hide()
         }
 
         virtualDisplay?.release()
@@ -389,6 +401,7 @@ class ScreenCaptureService : Service() {
         }
 
         lastFrameTime = 0L
+        isRecognizing = false
     }
 
     override fun onDestroy() {
