@@ -68,16 +68,16 @@ object FloatingDashboard {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 40
-            y = 180
+            y = 220
         }
 
         val tv = TextView(context.applicationContext).apply {
             text = currentPrediction
-            textSize = 24f
+            textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#CC141824"))
-            setPadding(36, 18, 36, 18)
+            setBackgroundColor(Color.parseColor("#D9141824"))
+            setPadding(40, 20, 40, 20)
         }
 
         var initialX = 0
