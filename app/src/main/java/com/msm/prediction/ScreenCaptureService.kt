@@ -1,4 +1,3 @@
-
 package com.msm.prediction
 
 import android.app.Notification
@@ -8,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 
 class ScreenCaptureService : Service() {
@@ -36,7 +37,7 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 500L
+        private const val FRAME_INTERVAL_MS = 600L
     }
 
     private var projection: MediaProjection? = null
@@ -44,6 +45,10 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var handlerThread: HandlerThread? = null
     private var captureHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var floatingDashboard: FloatingDashboard? = null
+    private val observedHistory = mutableListOf<String>()
 
     private var stopping = false
     private var lastFrameTime = 0L
@@ -65,13 +70,12 @@ class ScreenCaptureService : Service() {
 
             ACTION_START -> {
                 if (projection != null) {
+                    showDashboardIfAllowed()
                     return START_NOT_STICKY
                 }
 
-                startForeground(
-                    NOTIFICATION_ID,
-                    createNotification()
-                )
+                startForegroundWithMediaProjection()
+                showDashboardIfAllowed()
 
                 val resultCode = intent.getIntExtra(
                     EXTRA_RESULT_CODE,
@@ -106,6 +110,36 @@ class ScreenCaptureService : Service() {
         }
 
         return START_NOT_STICKY
+    }
+
+    private fun startForegroundWithMediaProjection() {
+        val notification = createNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun showDashboardIfAllowed() {
+        mainHandler.post {
+            try {
+                if (floatingDashboard == null) {
+                    floatingDashboard = FloatingDashboard(applicationContext)
+                }
+                val initial = PredictionEngine.predictNextCard(
+                    history = observedHistory,
+                    isBettingOpen = true
+                )
+                floatingDashboard?.show(initial)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
     }
 
     private fun startCapture(
@@ -145,9 +179,11 @@ class ScreenCaptureService : Service() {
         newProjection.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopCapture()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    mainHandler.post {
+                        stopCapture()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             },
             captureHandler
@@ -215,6 +251,9 @@ class ScreenCaptureService : Service() {
                         oldBitmap.recycle()
                     }
 
+                    // OCR helper ရှိပါက bitmap မှ စာသားဖတ်ပြီး history/betting status ကို update လုပ်ခြင်း
+                    processFrameForPrediction(newBitmap)
+
                 } catch (e: Exception) {
                     e.printStackTrace()
                 } finally {
@@ -234,6 +273,31 @@ class ScreenCaptureService : Service() {
             null,
             captureHandler
         )
+    }
+
+    private fun processFrameForPrediction(bitmap: Bitmap) {
+        try {
+            // TextRecognitionHelper ရှိရင် recognizeText(bitmap) ကို ခေါ်ပြီး card history ကို စစ်ထုတ်နိုင်ပါတယ်
+            val recognizedText = TextRecognitionHelper.recognizeText(bitmap)
+            val parsedCards = CardHistoryParser.parseCards(recognizedText)
+            val isBettingOpen = CardHistoryParser.isBettingOpen(recognizedText)
+
+            if (parsedCards.isNotEmpty()) {
+                observedHistory.clear()
+                observedHistory.addAll(parsedCards)
+            }
+
+            val singlePrediction = PredictionEngine.predictNextCard(
+                history = observedHistory,
+                isBettingOpen = isBettingOpen
+            )
+
+            mainHandler.post {
+                floatingDashboard?.updatePrediction(singlePrediction)
+            }
+        } catch (_: Exception) {
+            // Helper signature မတူသေးရင်လည်း capture မရပ်အောင် ဆက်သွားစေရန်
+        }
     }
 
     private fun createNotification(): Notification {
@@ -292,6 +356,11 @@ class ScreenCaptureService : Service() {
         if (stopping) return
         stopping = true
 
+        mainHandler.post {
+            floatingDashboard?.hide()
+            floatingDashboard = null
+        }
+
         virtualDisplay?.release()
         virtualDisplay = null
 
@@ -332,4 +401,3 @@ class ScreenCaptureService : Service() {
         return null
     }
 }
-
