@@ -55,10 +55,15 @@ class ScreenCaptureService : Service() {
     private var recognizeStartTime = 0L
 
     private val gameHistoryRanks = mutableListOf<String>()
+    private var lastHistorySnapshot: List<String> = emptyList()
+
     private var lockedRoundPrediction: String? = null
     private var isCurrentOpenCycleLocked = false
     private var lastDisplayedValue: String? = null
-    private var lastRecordedRoundSignature: String? = null
+
+    private var activeRoundId: String? = null
+    private var activePredictedRank: String? = null
+    private var activePredictedSuit: String? = null
     private var roundCounter = 1
 
     private var stopping = false
@@ -85,12 +90,10 @@ class ScreenCaptureService : Service() {
 
             ACTION_START -> {
                 if (projection != null) {
-                    showDashboardIfAllowed(lockedRoundPrediction ?: "Q❤")
                     return START_NOT_STICKY
                 }
 
                 startForegroundWithMediaProjection()
-                showDashboardIfAllowed("Q❤")
 
                 val resultCode = intent.getIntExtra(
                     EXTRA_RESULT_CODE,
@@ -140,7 +143,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun showDashboardIfAllowed(prediction: String) {
+    private fun showDashboardForGame(prediction: String) {
         if (prediction == lastDisplayedValue) return
         lastDisplayedValue = prediction
 
@@ -148,6 +151,13 @@ class ScreenCaptureService : Service() {
             if (!stopping && FloatingDashboard.hasPermission(applicationContext)) {
                 FloatingDashboard.show(applicationContext, prediction)
             }
+        }
+    }
+
+    private fun hideDashboardOutsideGame() {
+        lastDisplayedValue = null
+        mainHandler.post {
+            FloatingDashboard.hide()
         }
     }
 
@@ -301,25 +311,35 @@ class ScreenCaptureService : Service() {
 
                 val parsed = CardHistoryParser.parse(text)
 
-                // တကယ့် game စာမျက်နှာ မဟုတ်ရင် လျှောက်မမှတ်ဘူး
+                // တကယ့် game စာမျက်နှာ မဟုတ်ရင် dashboard ကို ဝှက်ထားမယ်
                 if (!parsed.isPokerRouletteScreen) {
+                    hideDashboardOutsideGame()
                     return@recognizeText
                 }
 
-                if (parsed.ranks.isNotEmpty()) {
+                // History အသစ်တိုးလာရင် ယခင် round ၏ ခန့်မှန်းချက်ကို actual result နှင့် တိုက်စစ်မယ်
+                if (parsed.ranks.isNotEmpty() && parsed.ranks != lastHistorySnapshot) {
+                    val actualNewRank = parsed.ranks.lastOrNull()
+                    val previousHistorySize = lastHistorySnapshot.size
+
+                    lastHistorySnapshot = parsed.ranks.toList()
                     gameHistoryRanks.clear()
                     gameHistoryRanks.addAll(parsed.ranks)
-                }
 
-                // လောင်းကြေးပိတ်ချိန်မှာ မပြဘဲ "--" ရပ်ထားပြီး နောက် open cycle အတွက် lock ကို ဖြည်မယ်
-                if (!parsed.isBettingOpen) {
+                    if (previousHistorySize > 0 && actualNewRank != null) {
+                        settlePreviousRoundActual(actualRank = actualNewRank)
+                    }
+
+                    // History အသစ်ရောက်လာတဲ့အခါ နောက် round အတွက် ခန့်မှန်းချက်အသစ် တွက်ခွင့်ပြုမယ်
                     isCurrentOpenCycleLocked = false
                     lockedRoundPrediction = null
-                    showDashboardIfAllowed("--")
+                }
+
+                if (!parsed.isBettingOpen) {
+                    showDashboardForGame("--")
                     return@recognizeText
                 }
 
-                // လောင်းကြေးဖွင့်ထားတဲ့ round တစ်ကြိမ်အတွင်း တစ်ခါပဲ တွက်ပြီး lock လုပ်ထားမယ်
                 if (!isCurrentOpenCycleLocked) {
                     val resultForEngine = CardHistoryResult(
                         ranks = gameHistoryRanks.toList(),
@@ -333,7 +353,7 @@ class ScreenCaptureService : Service() {
 
                     val engineOutput = PredictionEngine.predictHistory(resultForEngine)
                     val singleCard = if (engineOutput.predictedCard == "--") {
-                        "${engineOutput.predictedRank}❤"
+                        "${engineOutput.predictedRank}${engineOutput.predictedSuit}"
                     } else {
                         engineOutput.predictedCard
                     }
@@ -341,14 +361,13 @@ class ScreenCaptureService : Service() {
                     lockedRoundPrediction = singleCard
                     isCurrentOpenCycleLocked = true
 
-                    recordRoundHistoryOnce(
-                        historyRanks = gameHistoryRanks,
-                        predictedCard = singleCard
+                    saveNewRoundPrediction(
+                        rank = engineOutput.predictedRank,
+                        suit = engineOutput.predictedSuit
                     )
                 }
 
-                val currentPrediction = lockedRoundPrediction ?: "Q❤"
-                showDashboardIfAllowed(currentPrediction)
+                showDashboardForGame(lockedRoundPrediction ?: "Q❤")
             },
             onFailure = {
                 isRecognizing = false
@@ -356,22 +375,25 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    private fun recordRoundHistoryOnce(
-        historyRanks: List<String>,
-        predictedCard: String
-    ) {
-        if (historyRanks.isEmpty()) return
-
-        val signature = "${historyRanks.size}|${historyRanks.takeLast(8).joinToString("-")}|$predictedCard"
-        if (signature == lastRecordedRoundSignature) return
-        lastRecordedRoundSignature = signature
-
-        val rank = predictedCard.firstOrNull()?.toString() ?: "Q"
-        val suit = predictedCard.drop(1).ifEmpty { "❤" }
-        val roundId = "PR-${roundCounter++}-${historyRanks.size}"
+    private fun saveNewRoundPrediction(rank: String, suit: String) {
+        if (gameHistoryRanks.isEmpty()) return
+        val roundId = "PR-${roundCounter++}-${gameHistoryRanks.size}"
+        activeRoundId = roundId
+        activePredictedRank = rank
+        activePredictedSuit = suit
 
         try {
             database?.savePrediction(roundId, rank, suit)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun settlePreviousRoundActual(actualRank: String) {
+        val roundId = activeRoundId ?: return
+        val actualSuit = activePredictedSuit ?: "❤"
+
+        try {
+            database?.saveActualResult(roundId, actualRank, actualSuit)
         } catch (_: Exception) {
         }
     }
@@ -432,9 +454,7 @@ class ScreenCaptureService : Service() {
         if (stopping) return
         stopping = true
 
-        mainHandler.post {
-            FloatingDashboard.hide()
-        }
+        hideDashboardOutsideGame()
 
         virtualDisplay?.release()
         virtualDisplay = null
