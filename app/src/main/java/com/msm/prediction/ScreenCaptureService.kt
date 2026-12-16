@@ -37,7 +37,7 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 1100L
+        private const val FRAME_INTERVAL_MS = 1000L
         private const val RECOGNIZE_TIMEOUT_MS = 4000L
         private const val REQUIRED_STABLE_HITS = 2
     }
@@ -317,7 +317,6 @@ class ScreenCaptureService : Service() {
                     return@recognizeText
                 }
 
-                // History sequence ကို 2 ကြိမ်ဆက်တိုက် တူညီမှသာ OCR မှားဖတ်မှုမဟုတ်ဘဲ အမှန်အကန်ပြောင်းသည်ဟု ယူဆမယ်
                 if (parsed.ranks.isNotEmpty()) {
                     if (parsed.ranks == candidateHistory) {
                         candidateHits++
@@ -342,7 +341,6 @@ class ScreenCaptureService : Service() {
                             )
                         }
 
-                        // Round အသစ်အတွက် ခန့်မှန်းချက် ၁ ခုသာ ပြန်တွက်ခွင့်ပြုမယ်
                         isCurrentOpenCycleLocked = false
                         lockedRoundPrediction = null
                     }
@@ -353,12 +351,18 @@ class ScreenCaptureService : Service() {
                     return@recognizeText
                 }
 
-                if (!isCurrentOpenCycleLocked && gameHistoryRanks.isNotEmpty()) {
+                if (!isCurrentOpenCycleLocked) {
+                    val effectiveRanks = if (gameHistoryRanks.isNotEmpty()) {
+                        gameHistoryRanks.toList()
+                    } else {
+                        parsed.ranks
+                    }
+
                     val resultForEngine = CardHistoryResult(
-                        ranks = gameHistoryRanks.toList(),
+                        ranks = effectiveRanks,
                         suits = parsed.suits,
                         percentages = parsed.percentages,
-                        cardCount = gameHistoryRanks.size,
+                        cardCount = effectiveRanks.size,
                         isBettingOpen = true,
                         countdownSeconds = parsed.countdownSeconds,
                         isPokerRouletteScreen = true,
@@ -375,13 +379,16 @@ class ScreenCaptureService : Service() {
                     lockedRoundPrediction = singleCard
                     isCurrentOpenCycleLocked = true
 
-                    saveNewRoundPrediction(
-                        rank = engineOutput.predictedRank,
-                        suit = engineOutput.predictedSuit
-                    )
+                    if (effectiveRanks.isNotEmpty()) {
+                        saveNewRoundPrediction(
+                            rank = engineOutput.predictedRank,
+                            suit = engineOutput.predictedSuit,
+                            sampleSize = effectiveRanks.size
+                        )
+                    }
                 }
 
-                lockedRoundPrediction?.let { showDashboardForGame(it) }
+                showDashboardForGame(lockedRoundPrediction ?: "Q❤")
             },
             onFailure = {
                 isRecognizing = false
@@ -389,9 +396,9 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    private fun saveNewRoundPrediction(rank: String, suit: String) {
-        if (gameHistoryRanks.isEmpty()) return
-        val roundId = "PR-${roundCounter++}-${gameHistoryRanks.size}"
+    private fun saveNewRoundPrediction(rank: String, suit: String, sampleSize: Int) {
+        if (sampleSize <= 0) return
+        val roundId = "PR-${roundCounter++}-$sampleSize"
         activeRoundId = roundId
 
         try {
