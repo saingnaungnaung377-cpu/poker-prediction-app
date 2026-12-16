@@ -37,8 +37,9 @@ class ScreenCaptureService : Service() {
         @Volatile
         var latestBitmap: Bitmap? = null
 
-        private const val FRAME_INTERVAL_MS = 1000L
+        private const val FRAME_INTERVAL_MS = 1100L
         private const val RECOGNIZE_TIMEOUT_MS = 4000L
+        private const val REQUIRED_STABLE_HITS = 2
     }
 
     private var projection: MediaProjection? = null
@@ -55,15 +56,15 @@ class ScreenCaptureService : Service() {
     private var recognizeStartTime = 0L
 
     private val gameHistoryRanks = mutableListOf<String>()
-    private var lastHistorySnapshot: List<String> = emptyList()
+    private var confirmedHistory: List<String> = emptyList()
+    private var candidateHistory: List<String> = emptyList()
+    private var candidateHits = 0
 
     private var lockedRoundPrediction: String? = null
     private var isCurrentOpenCycleLocked = false
     private var lastDisplayedValue: String? = null
 
     private var activeRoundId: String? = null
-    private var activePredictedRank: String? = null
-    private var activePredictedSuit: String? = null
     private var roundCounter = 1
 
     private var stopping = false
@@ -311,28 +312,40 @@ class ScreenCaptureService : Service() {
 
                 val parsed = CardHistoryParser.parse(text)
 
-                // တကယ့် game စာမျက်နှာ မဟုတ်ရင် dashboard ကို ဝှက်ထားမယ်
                 if (!parsed.isPokerRouletteScreen) {
                     hideDashboardOutsideGame()
                     return@recognizeText
                 }
 
-                // History အသစ်တိုးလာရင် ယခင် round ၏ ခန့်မှန်းချက်ကို actual result နှင့် တိုက်စစ်မယ်
-                if (parsed.ranks.isNotEmpty() && parsed.ranks != lastHistorySnapshot) {
-                    val actualNewRank = parsed.ranks.lastOrNull()
-                    val previousHistorySize = lastHistorySnapshot.size
-
-                    lastHistorySnapshot = parsed.ranks.toList()
-                    gameHistoryRanks.clear()
-                    gameHistoryRanks.addAll(parsed.ranks)
-
-                    if (previousHistorySize > 0 && actualNewRank != null) {
-                        settlePreviousRoundActual(actualRank = actualNewRank)
+                // History sequence ကို 2 ကြိမ်ဆက်တိုက် တူညီမှသာ OCR မှားဖတ်မှုမဟုတ်ဘဲ အမှန်အကန်ပြောင်းသည်ဟု ယူဆမယ်
+                if (parsed.ranks.isNotEmpty()) {
+                    if (parsed.ranks == candidateHistory) {
+                        candidateHits++
+                    } else {
+                        candidateHistory = parsed.ranks.toList()
+                        candidateHits = 1
                     }
 
-                    // History အသစ်ရောက်လာတဲ့အခါ နောက် round အတွက် ခန့်မှန်းချက်အသစ် တွက်ခွင့်ပြုမယ်
-                    isCurrentOpenCycleLocked = false
-                    lockedRoundPrediction = null
+                    if (candidateHits >= REQUIRED_STABLE_HITS && parsed.ranks != confirmedHistory) {
+                        val previousConfirmed = confirmedHistory
+                        val actualNewRank = parsed.ranks.lastOrNull()
+                        val actualNewSuit = parsed.suits.lastOrNull() ?: "?"
+
+                        confirmedHistory = parsed.ranks.toList()
+                        gameHistoryRanks.clear()
+                        gameHistoryRanks.addAll(confirmedHistory)
+
+                        if (previousConfirmed.isNotEmpty() && actualNewRank != null) {
+                            settlePreviousRoundActual(
+                                actualRank = actualNewRank,
+                                actualSuit = actualNewSuit
+                            )
+                        }
+
+                        // Round အသစ်အတွက် ခန့်မှန်းချက် ၁ ခုသာ ပြန်တွက်ခွင့်ပြုမယ်
+                        isCurrentOpenCycleLocked = false
+                        lockedRoundPrediction = null
+                    }
                 }
 
                 if (!parsed.isBettingOpen) {
@@ -340,9 +353,10 @@ class ScreenCaptureService : Service() {
                     return@recognizeText
                 }
 
-                if (!isCurrentOpenCycleLocked) {
+                if (!isCurrentOpenCycleLocked && gameHistoryRanks.isNotEmpty()) {
                     val resultForEngine = CardHistoryResult(
                         ranks = gameHistoryRanks.toList(),
+                        suits = parsed.suits,
                         percentages = parsed.percentages,
                         cardCount = gameHistoryRanks.size,
                         isBettingOpen = true,
@@ -367,7 +381,7 @@ class ScreenCaptureService : Service() {
                     )
                 }
 
-                showDashboardForGame(lockedRoundPrediction ?: "Q❤")
+                lockedRoundPrediction?.let { showDashboardForGame(it) }
             },
             onFailure = {
                 isRecognizing = false
@@ -379,8 +393,6 @@ class ScreenCaptureService : Service() {
         if (gameHistoryRanks.isEmpty()) return
         val roundId = "PR-${roundCounter++}-${gameHistoryRanks.size}"
         activeRoundId = roundId
-        activePredictedRank = rank
-        activePredictedSuit = suit
 
         try {
             database?.savePrediction(roundId, rank, suit)
@@ -388,9 +400,8 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun settlePreviousRoundActual(actualRank: String) {
+    private fun settlePreviousRoundActual(actualRank: String, actualSuit: String) {
         val roundId = activeRoundId ?: return
-        val actualSuit = activePredictedSuit ?: "❤"
 
         try {
             database?.saveActualResult(roundId, actualRank, actualSuit)
@@ -489,6 +500,8 @@ class ScreenCaptureService : Service() {
         lockedRoundPrediction = null
         isCurrentOpenCycleLocked = false
         lastDisplayedValue = null
+        candidateHistory = emptyList()
+        candidateHits = 0
     }
 
     override fun onDestroy() {
