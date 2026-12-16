@@ -2,6 +2,7 @@ package com.msm.prediction
 
 data class CardHistoryResult(
     val ranks: List<String>,
+    val suits: List<String>,
     val percentages: List<String>,
     val cardCount: Int,
     val isBettingOpen: Boolean = true,
@@ -36,8 +37,15 @@ object CardHistoryParser {
 
     fun parse(ocrText: String): CardHistoryResult {
         val ranks = mutableListOf<String>()
+        val suits = mutableListOf<String>()
         val percentages = mutableListOf<String>()
         val upperAll = ocrText.uppercase()
+            .replace('♥', '❤')
+            .replace('♡', '❤')
+            .replace('◆', '♦')
+            .replace('◇', '♦')
+            .replace('♤', '♠')
+            .replace('♧', '♣')
 
         val hasPlaceBetNow = upperAll.contains("PLACE BET NOW")
         val hasBetLocked = closedKeywords.any { upperAll.contains(it) }
@@ -58,8 +66,8 @@ object CardHistoryParser {
 
         var detectedId: String? = null
 
-        for (line in ocrText.lines()) {
-            val cleanLine = line.trim().uppercase()
+        for (line in upperAll.lines()) {
+            val cleanLine = line.trim()
             if (cleanLine.isEmpty()) continue
 
             if (detectedId == null) {
@@ -79,6 +87,12 @@ object CardHistoryParser {
                 }
             }
 
+            for (ch in cleanLine) {
+                when (ch) {
+                    '❤', '♦', '♠', '♣' -> suits.add(ch.toString())
+                }
+            }
+
             val withoutCountdown = cleanLine.replace(placeBetCountdownPattern, " ")
             val rankText = withoutCountdown
                 .replace(percentagePattern, " ")
@@ -92,11 +106,9 @@ object CardHistoryParser {
             }
         }
 
-        // တကယ့် Poker Roulette game screen ဖြစ်ကြောင်း အတည်ပြုခြင်း
         val isGameScreen = (hasPlaceBetNow || hasBetLocked || hasRouletteWords) &&
             (ranks.size >= 2 || percentages.isNotEmpty() || countdownSec != null || hasBetLocked)
 
-        // Round တစ်ခုစာ key: round ID ရှိရင် သုံးမယ်၊ မရှိရင် current history sequence + bet cycle ကို သုံးမယ်
         val roundKey = when {
             !detectedId.isNullOrBlank() -> "ID:$detectedId"
             ranks.isNotEmpty() -> "HIST:${ranks.takeLast(12).joinToString("-")}"
@@ -105,6 +117,7 @@ object CardHistoryParser {
 
         return CardHistoryResult(
             ranks = ranks,
+            suits = suits,
             percentages = percentages,
             cardCount = ranks.size,
             isBettingOpen = isOpen,
