@@ -22,6 +22,9 @@ object CardHistoryParser {
     private val placeBetCountdownPattern =
         Regex("""PLACE\s+BET\s+NOW\s*(\d{1,2})""")
 
+    private val standaloneCountdownPattern =
+        Regex("""\b(?:1[0-5]|[1-9])\b""")
+
     private val idPattern =
         Regex("""ID\s*[:#-]?\s*([A-Z0-9_-]{3,})""")
 
@@ -33,6 +36,16 @@ object CardHistoryParser {
         "NO MORE BETS",
         "BETTING CLOSED",
         "CLOSED"
+    )
+
+    private val nonGameKeywords = listOf(
+        "ACCURACY DASHBOARD",
+        "PREDICTION HISTORY",
+        "START SCREEN CAPTURE",
+        "SHOW FLOATING DASHBOARD",
+        "ENTER ACTUAL RESULT",
+        "EXPORT CSV BACKUP",
+        "OPEN OCR TEST"
     )
 
     fun parse(ocrText: String): CardHistoryResult {
@@ -47,7 +60,9 @@ object CardHistoryParser {
             .replace('♤', '♠')
             .replace('♧', '♣')
 
-        val hasPlaceBetNow = upperAll.contains("PLACE BET NOW")
+        val isOwnAppScreen = nonGameKeywords.any { upperAll.contains(it) }
+
+        val hasPlaceBetNow = upperAll.contains("PLACE BET NOW") || upperAll.contains("PLACE BET")
         val hasBetLocked = closedKeywords.any { upperAll.contains(it) }
         val hasRouletteWords = upperAll.contains("ROULETTE") ||
             upperAll.contains("POKER") ||
@@ -56,6 +71,11 @@ object CardHistoryParser {
 
         val countdownMatch = placeBetCountdownPattern.find(upperAll)
         val countdownSec = countdownMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: if (hasPlaceBetNow) {
+                standaloneCountdownPattern.find(upperAll)?.value?.toIntOrNull()
+            } else {
+                null
+            }
 
         val isOpen = when {
             hasBetLocked -> false
@@ -106,8 +126,14 @@ object CardHistoryParser {
             }
         }
 
-        val isGameScreen = (hasPlaceBetNow || hasBetLocked || hasRouletteWords) &&
-            (ranks.size >= 2 || percentages.isNotEmpty() || countdownSec != null || hasBetLocked)
+        // မိမိ app screen မဟုတ်ဘဲ game history (K/Q/J) သို့မဟုတ် percentage / betting စာသား ပါနေရင် game screen အဖြစ် သတ်မှတ်မယ်
+        val isGameScreen = !isOwnAppScreen && (
+            hasPlaceBetNow ||
+                hasBetLocked ||
+                hasRouletteWords ||
+                percentages.isNotEmpty() ||
+                ranks.size >= 2
+            )
 
         val roundKey = when {
             !detectedId.isNullOrBlank() -> "ID:$detectedId"
